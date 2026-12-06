@@ -10,7 +10,12 @@ import { routing } from "@/i18n/routing"
 import { cn } from "@/lib/utils"
 
 const geist = Geist({ subsets: ["latin"], variable: "--font-sans" })
-const fontMono = Geist_Mono({ subsets: ["latin"], variable: "--font-mono" })
+// 等宽字体用于图表、数据表和代码块，由浏览器在遇到这些内容时加载。
+const fontMono = Geist_Mono({
+  subsets: ["latin"],
+  variable: "--font-mono",
+  preload: false,
+})
 
 // 预渲染 zh / en 两套静态路由，页面内无需再逐个设置
 export function generateStaticParams() {

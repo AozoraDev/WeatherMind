@@ -7,21 +7,27 @@ import { ButtonBlue } from "@/components/ui-preset/button"
 import { LanguageToggle } from "@/components/ui-preset/language-toggle"
 import { Link } from "@/i18n/navigation"
 
-// 顶部导航栏：左侧品牌名，右侧登录 / 注册入口
+// 顶部导航栏：窄屏将登录和注册入口放在第二行，宽屏合并为一行。
 export async function Navbar() {
   const t = await getTranslations("nav")
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between border-b px-4">
-      {/* 品牌区：图标 + 大号加粗的品牌名 */}
-      <div className="flex items-center gap-2">
-        <Image src={icon} alt="WeatherMind" className="size-7" />
-        <span className="text-2xl font-bold text-[#2563eb]">WeatherMind</span>
+    <header className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-b px-4 py-2 sm:h-14 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:py-0">
+      <div className="flex min-w-0 items-center gap-2">
+        <Image
+          src={icon}
+          alt=""
+          width={28}
+          height={28}
+          className="size-7 shrink-0"
+        />
+        <span className="text-xl font-bold wrap-anywhere text-[#2563eb] sm:text-2xl">
+          WeatherMind
+        </span>
       </div>
 
-      <div className="flex items-center gap-2">
-        {/* 语言切换：置于登录按钮左侧 */}
-        <LanguageToggle />
+      <LanguageToggle />
+      <nav className="col-span-2 flex flex-wrap items-center justify-end gap-2 sm:col-span-1">
         {/* 登录入口：渲染成 Link 跳转登录页，保持按钮样式与语义 */}
         <ButtonBlue
           size="lg"
@@ -40,7 +46,7 @@ export async function Navbar() {
           <LogIn aria-hidden="true" />
           {t("register")}
         </ButtonBlue>
-      </div>
+      </nav>
     </header>
   )
 }

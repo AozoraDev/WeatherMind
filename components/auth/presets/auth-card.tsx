@@ -37,7 +37,7 @@ export async function AuthCard({ title, subtitle, children }: AuthCardProps) {
         {/* 居中品牌区：WeatherMind 标题 + logo，灰色竖线分隔后接 AozoraDev logo */}
         <div className="absolute left-1/2 flex -translate-x-1/2 items-center gap-2">
           <span className="text-lg font-bold text-[#2563eb]">WeatherMind</span>
-          <Image src={weatherIcon} alt="WeatherMind" className="size-5" />
+          <Image src={weatherIcon} alt="" className="size-5" />
           <div aria-hidden="true" className="h-5 w-px bg-slate-300" />
           <Image src={aozoraIcon} alt="AozoraDev" className="size-5" />
         </div>

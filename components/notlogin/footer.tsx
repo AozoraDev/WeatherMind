@@ -9,9 +9,21 @@ export function Footer() {
     <footer className="flex h-12 shrink-0 items-center justify-center border-t bg-background">
       <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
         <span className="font-semibold text-[#2563eb]">WeatherMind</span>
-        <Image src={weatherIcon} alt="WeatherMind" className="size-3" />
+        <Image
+          src={weatherIcon}
+          alt=""
+          width={12}
+          height={12}
+          className="size-3"
+        />
         <span>- Powered by AozoraDev</span>
-        <Image src={aozoraIcon} alt="AozoraDev" className="size-3" />
+        <Image
+          src={aozoraIcon}
+          alt=""
+          width={12}
+          height={12}
+          className="size-3"
+        />
       </p>
     </footer>
   )
