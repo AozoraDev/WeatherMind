@@ -1,9 +1,9 @@
 # WeatherMind — Module Developer Reference
 
-This document is a file-level map: for each module it lists what each file does and the purpose of its key functions/methods. Meant for humans.
-It complements `quickstart-en.md` (core flows): here you get the "file map", there you get the "pipeline walkthrough".
+Use this reference to find a module, the role of each file, and its key functions.
+For an end-to-end walkthrough of the main flows, see `quickstart-en.md`.
 
-> Maintenance: keep this file in sync whenever code changes (see `.claude/rules/docs-sync.md`). Agents must not treat it as an implementation source of truth.
+> For documentation updates, follow `AGENTS.md`. Verify implementation details against the source and tests.
 
 ---
 
@@ -11,11 +11,13 @@ It complements `quickstart-en.md` (core flows): here you get the "file map", the
 
 ```
 app/[locale]/           Pages (zh default, no prefix; en at /en)
-app/api/ai-agent/       Route Handler (/api bypasses the proxy middleware, self-authenticates)
+app/api/               Next.js route entry points that export HTTP methods
+api/ai-agent/          Chat and forecast handlers and their shared utilities
 components/             Components (dashboard / auth / notlogin / ui-preset / ui)
 hooks/                  React hooks (streamed forecast / model config / element height)
 i18n/                   next-intl routing and messages
-lib/weather/            Weather ingestion pipeline (providers → http → pipeline → persistence)
+lib/weather/            Weather adapters, ingestion, and city queries
+lib/transport/          HTTP wrappers and SSE parsing for weather and model requests
 lib/agent-core/         Shared AI/ReAct infrastructure (chat calls + ReAct loop + SSRF, used by both agents)
 lib/forecast-agent/     Deterministic ensemble engine + AI interpretation (streamed ReAct)
 lib/ai-agent/           AI assistant chat (main-agent prompt/tools + conversation persistence + chat SSE)
@@ -29,18 +31,27 @@ proxy.ts                Root middleware (intl negotiation + session refresh + ro
 
 ---
 
-## 1. `lib/weather/` — Weather ingestion pipeline
+### `lib/transport/` — shared HTTP and SSE transport
 
-Collects from three providers (Open-Meteo / OpenWeatherMap / WeatherAPI.com), normalizes, and persists. Entry points: `runWeatherPipeline` / `runWeatherBackfill`.
-
-### `http.ts` — the single network wrapper
-Every weather/AI request in the project goes through this fetch wrapper (no axios/ky).
-- `fetchJson(url, init?, timeoutMs?)` — fetch and parse JSON; network errors map to `network`, non-2xx to `http`, **never throws**; `no-store`, optional `AbortSignal.timeout`
-- `fetchStream(url, init?, timeoutMs?)` — streaming fetch (AI/SSE); does not read the body; `redirect:"manual"` blocks redirect following (SSRF); missing body maps to `network`
+#### `http.ts` — the single network wrapper
+Weather adapters, server-side model calls, and browser model-list requests use these wrappers.
+- `fetchJson(url, init?, timeoutMs?)` — Fetches and parses JSON with `cache: "no-store"` and an optional timeout. Fetch and JSON parsing failures return `network`. Non-2xx responses return `http`.
+- `fetchStream(url, init?, timeoutMs?)` — Returns the response for the caller to read as a stream. Uses `redirect: "manual"` to prevent following redirects. A missing response body returns `network`.
 - Signal merge: the external `init.signal` (client disconnect) and `timeoutMs` are combined with `AbortSignal.any`; either one aborting cancels the request. When only one is present it is passed through, and when neither is present no signal is set (`fetchJson` follows the same rule)
 
+#### `sse.ts` — SSE frame parsing (pure functions)
+- `splitSseEvents(buffer)` — split into complete `\n\n`-delimited blocks (`\r\n` tolerant), returns `{blocks, rest}`
+- `extractDataPayload(block)` joins the `data:` lines of one event with newlines so callers can parse the JSON once.
+- `isDonePayload(payload)` — detect the `[DONE]` sentinel
+
+---
+
+## 1. `lib/weather/` — Weather ingestion pipeline
+
+The pipeline normalizes and stores weather data from Open-Meteo, OpenWeatherMap, and WeatherAPI.com. `runWeatherPipeline` handles ingestion and `runWeatherBackfill` backfills daily history.
+
 ### `pipeline.ts` — pipeline orchestrator
-- `runWeatherPipeline(trigger)` — main entry: active cities × every source, concurrent fetch → persist → prune snapshots older than 7 days → write `weather_runs`; per-cell failure isolation, never throws, returns `RunSummary`
+- `runWeatherPipeline(trigger)` — Fetches active city and provider pairs concurrently, writes snapshots, prunes snapshots older than seven days, and records the run in `weather_runs`. A failure in one pair is recorded in `RunSummary`, and collection continues for the other pairs.
 - `runWeatherBackfill(days)` — history backfill: writes `weather_daily` only (temperature = high/low mean), filters to the city-timezone window, no window pruning
 - Internals: `writeCell` (current + daily upsert), `writeDailyRow` (today snapshot, falls back to realtime when today's forecast slot is missing), `writeBackfillDay`, `cleanupAfterRun`, `openRun` / `finalizeRun`
 - Types: `RunSummary`, `RunStatus` (success/partial/failed), `CellError`
@@ -59,6 +70,9 @@ Every weather/AI request in the project goes through this fetch wrapper (no axio
 
 ### `view-types.ts` — display-layer DB row types
 Types only. Defines `CityRow` / `CurrentRow` / `DailyRow` / `RunRow` / `TruthRow` (snake_case matching migrations); `ForecastRow` re-exports from `schemas/forecast-agent.ts` (single source, no drift).
+
+### `city-queries.ts` — city lookup shared by the forecast and history pages
+- `listActiveCities(session)` uses the page’s Supabase session to read active cities in ascending English-name order. It returns an empty list when the query returns no data.
 
 ### `resolve-city.ts` — city param resolution (server)
 - `resolveCityParam(cities, rawCity, pathname)` — resolve `?city=` to one city: case-insensitive `name_en` match, fallback Tokyo, then first; redirects to the canonical URL when missing/invalid
@@ -84,11 +98,6 @@ Types only. Defines `CityRow` / `CurrentRow` / `DailyRow` / `RunRow` / `TruthRow
 ### `errors.ts` — limited error codes
 - Types `WeatherErrorCode` / `CityErrorCode`; classes `WeatherError` / `CityError` (carry `code` for client i18n lookup)
 
-### `sse.ts` — SSE frame parsing (pure functions)
-- `splitSseEvents(buffer)` — split into complete `\n\n`-delimited blocks (`\r\n` tolerant), returns `{blocks, rest}`
-- `extractDataPayloads(block)` — strip `data:` prefix, support multi-line data
-- `isDonePayload(payload)` — detect the `[DONE]` sentinel
-
 ### `providers/index.ts` — adapter contract and registry
 - Types `ProviderAdapter` (`source` / `fetchCurrentAndForecast` / `fetchDailyHistory`), `AdapterErrorCode`, `HistoryDay`
 - Constant `providers` = [openMeteo, openWeather, weatherApi]; implement the contract and register to add a source
@@ -106,7 +115,7 @@ Realtime `/current` + forecast `/forecast(days=3)` in parallel; km/h → m/s; hi
 
 ## 2. `lib/agent-core/` — shared AI/ReAct infrastructure (used by both agents)
 
-OpenAI-compatible chat calls + ReAct loop + SSRF protection, with no agent-domain logic; shared by forecast-agent / ai-agent.
+Both agents use this module for OpenAI-compatible chat, ReAct loops, and server-side request protection.
 
 ### `chat.ts` — OpenAI-compatible chat shared primitives
 - `assertPublicBaseUrl(baseUrl)` — SSRF preflight (literal whitelist + DNS recheck), returns error code or null
@@ -116,7 +125,7 @@ OpenAI-compatible chat calls + ReAct loop + SSRF protection, with no agent-domai
 - Types: `ChatMessage` (system/user/assistant/tool), `ChatTool`, `ProviderErrorCode`
 
 ### `chat-stream.ts` — streaming chat call
-- `chatCompletionStream(params, opts?)` — same SSRF preflight as chat; dispatches by Content-Type: SSE stream / single-frame degrade for `application/json` / parse otherwise. Yields `ChatStreamEvent` (`delta` / `tool` / `done`); `opts.signal` is forwarded to fetch (aborts the in-flight call on disconnect)
+- `chatCompletionStream(params, opts?)` — Checks the model endpoint and selects a parser from its Content-Type. It handles SSE and single-response JSON, then emits `delta`, `tool`, and `done` events. The request receives `opts.signal` for cancellation.
 - Internal `readSseChatStream` — reads the upstream stream block by block, accumulates tool_calls by index (**id/name assigned on first occurrence, arguments appended across frames** — some compatible endpoints repeat the full id/name on every frame and appending would concatenate duplicates), takes usage from any frame; skips bad frames; cancels the reader when the consumer breaks early
 
 ### `react.ts` — shared ReAct kernel
@@ -139,23 +148,23 @@ OpenAI-compatible chat calls + ReAct loop + SSRF protection, with no agent-domai
 - `hostResolvesToPublic(host)` — every resolved A/AAAA must be public, blocking "public domain resolving to an internal address"
 
 ### `dns.ts` — DNS isolation
-- `resolveHostAll(host)` — thin wrapper over `node:dns/promises.lookup({all:true})`; tests can `vi.mock("./dns")`
+- `resolveHostAll(host)` — Wraps `node:dns/promises.lookup` with `{ all: true }`. Tests can mock the module as `@/lib/agent-core/dns`.
 
 ---
 
 ## 3. `lib/forecast-agent/` — Deterministic ensemble + AI interpretation
 
-"Numbers first, prose second": `engine/` is a pure-function math kernel (reproducible, unit-tested); `agent/` holds the prompt and tool registry, with the ReAct loop and chat primitives provided by `lib/agent-core/`; `stream/` orchestrates the streaming; `db/` holds persistence primitives. All weather numbers come from the kernel; AI only translates metrics into natural language, so it cannot fabricate values.
+`engine/` calculates reproducible forecast metrics. `agent/` defines prompts and tools, `stream/` coordinates the SSE workflow, and `db/` handles persistence. The model explains the metrics using shared chat and ReAct code from `lib/agent-core/`. The stream checks the resulting Markdown before saving a successful forecast.
 
 ### `stream/stream.ts` — streaming orchestration (the only generation entry)
 - `runForecastAgentStream(session, service, params)` — AsyncGenerator yielding `ForecastAgentStreamEvent`:
   reads existing → success/pending yields `duplicate`; failed goes through the 5-min cooldown check then retries; `claimPending` claims the unique key city×day×locale → `predict` ensemble → `runSupervisedStream` multi-agent orchestration → `validateMarkdownDoc` light validation → `settleRow` persist.
   Event types: `status` (phase) / `delta` / `thought` / `rollback` / `tool` (all carrying `agentId`; only the supervisor's deltas reach the frontend) / `agent_start` / `agent_end` (boundaries) / `duplicate` / `done` / `error`.
-  Failures during generation persist as failed + `failed_at`; disconnect cleanup via finally deletes still-pending rows.
+  Generation failures record `failed` and `failed_at`. If generation is interrupted, `finally` attempts to delete the pending row, with `failed` as a fallback if deletion fails.
 
 ### `agent/tools.ts` — ReAct tool registry
 - `buildTools({result, locale})` — a single read-only tool:
-  - `query_source(source)` — read back one source's raw forecast snapshot (for divergence verification; `get_metric` was removed — the metric table is inlined in the prompt, so re-querying it is pure duplication)
+  - `query_source(source)` — Returns the provider snapshot used to check disagreements. The prompt already includes the ensemble metrics.
   - JSON-schema params mirror the zod validators inside `execute`; tool descriptions follow the locale
 
 ### `agent/specialists.ts` — forecast-generation specialist roster
@@ -205,6 +214,10 @@ OpenAI-compatible chat calls + ReAct loop + SSRF protection, with no agent-domai
 - `buildSourceInputs(supabase, cityId, day)` — assemble per-source inputs for the day (daily rows primary + current for humidity/wind)
 - `isWithinRetryCooldown(failedAt, now)` — 5-minute failure-cooldown check; constant `RETRY_COOLDOWN_MS`
 
+### `common/forecast-events.ts` — forecast SSE event types
+
+`ForecastAgentPhase` and `ForecastAgentStreamEvent` define the phases and events shared by the forecast orchestrator and browser hook.
+
 ### `common/errors.ts` — ForecastAgent error codes
 - Type `ForecastAgentErrorCode`: `no-model` / `retry-cooldown` / `insufficient-data` / `provider` / `parse` / `consistency` / `react-loop` / `generic`. Shared by orchestration and the frontend hook/views so UI never depends on the orchestration module.
 - `FORECAST_ERROR_CODES` (set) + `isForecastErrorCode(code)` — known-code guard (UI filters illegal codes before i18n lookup, defending against external `error_code` drift)
@@ -213,7 +226,7 @@ OpenAI-compatible chat calls + ReAct loop + SSRF protection, with no agent-domai
 
 ## 4. `lib/schemas/` — Zod trust-boundary schemas (shared client/server)
 
-Per `.claude/rules/zod-usage.md`: validate only untrusted input, derive types via `z.infer`, define once and share.
+Validate untrusted data at the boundary, define each schema once for client and server, and derive types with `z.infer`.
 
 ### `weather.ts` — weather canonical schema
 - `sourceSchema` / `conditionCategorySchema` — source enum / normalized category enum
@@ -226,7 +239,7 @@ Per `.claude/rules/zod-usage.md`: validate only untrusted input, derive types vi
 - `reactTraceSchema` etc. — ReAct trace (cards safeParse the jsonb on read); steps carry optional `agent_id` (which agent produced the step after multi-agent orchestration; legacy rows are null and the frontend falls back to a single-group timeline)
 - `ForecastDbRow` — prediction row snake_case type (migrations 0006–0012)
 - `REASONING_HEADINGS` / `FORECAST_HEADINGS` / `splitMarkdownDoc` — Markdown two-section split
-- `validateMarkdownDoc(md, result, opts?)` — light validation: both sections present + high/low and poP within tolerance of the ensemble + anti-hallucination clamps on temperatures/percentages
+- `validateMarkdownDoc(md, result, opts?)` — Checks section order, nonempty text, minimum length, and agreement with the ensemble on high, low, and precipitation probability. It also checks the ranges of temperatures and percentages in the forecast section.
 - Generic AI wire schemas (`chatResponseSchema` / `chatUsageSchema`) moved to `agent-core.ts`
 
 ### `agent-core.ts` — generic AI wire schemas (OpenAI-compatible chat response)
@@ -286,7 +299,7 @@ Per `.claude/rules/zod-usage.md`: validate only untrusted input, derive types vi
 
 ### `ai-agent/` — AI assistant chat module
 
-Main-agent chat module, split like forecast-agent: `agent/` holds the main agent's prompt and tool registry, `common/` holds the cross-route error codes / event contract / SSE helpers, `db/` holds the conversation CRUD Server Actions (persistence primitives).
+`agent/` defines chat prompts and tools. `common/` contains the errors, event types, and SSE helpers shared by routes. `db/` contains the Server Actions that create and delete conversations.
 
 ### `ai-agent/agent/prompt.ts` — main-agent prompt (context + delegation strategy)
 - `buildMainAgentSystemPrompt(locale, today)` — per-locale system prompt: identity (WeatherMind's weather main agent), today's reference date (JST), platform background (3-source data + last-7-days historical snapshots + multi-source deterministic ensemble), intent routing (general chat / today's weather not asking for the authoritative forecast → default to query_sources for all 3 sources / historical weather → query_weather_history / today's forecast → query_forecast, generate_forecast when no data / beyond coverage stated honestly), hard rules (numbers must come from tools, language follows the user, **forecast de-duplication: when the authoritative forecast is returned the a2ui icon card shows the key metrics automatically, so the text stays a concise narrative and must NOT restate the metrics as a table**). Tool definitions come from the request's tools field; the prompt only gives strategy and flow, not tool descriptions (saves tokens)
@@ -306,12 +319,6 @@ Main-agent chat module, split like forecast-agent: `agent/` holds the main agent
 
 ### `ai-agent/common/chat-events.ts` — chat SSE event types (types only)
 - `ChatSseEvent` — `{type:"delta",text}` / `{type:"rollback",chars}` (tool-step thought text rolled back; it is not part of the final answer) / `{type:"a2ui",messages}` (the server-templated card message series, arrives before done) / `{type:"done",content,usage}` (usage is the request's cross-step accumulated token usage, null when absent) / `{type:"error",code}` (code is `ProviderErrorCode` or "generic"); shared by the chat route and the client hook
-
-### `ai-agent/common/route-helpers.ts` — shared tools for /api/ai-agent streaming routes
-- `requireUser()` — self-auth (`createClient` + `getUser`; returns a 401 Response when unauthenticated), returns the session alongside for RLS queries / param passing
-- `readJsonBody(request)` — parse the JSON body, failing as 400 "no-model"
-- `createSseResponse(run)` — SSE response construction (manual `ReadableStream` start mode per-event encoding, outer catch falls back to an in-band `error` event, finally closes); returns a Response with `SSE_RESPONSE_HEADERS`
-- Constant `SSE_RESPONSE_HEADERS` — the 4 SSE response headers
 
 ### `ai-agent/db/conversation-actions.ts` — conversation create/delete Server Actions ("use server")
 - `createConversationAction()` — `getUser` for user.id (absent → unauthorized) → service client creates a conversation and returns the id
@@ -334,7 +341,7 @@ Main-agent chat module, split like forecast-agent: `agent/` holds the main agent
 - `createClient()` — `createServerClient` (@supabase/ssr), auth cookies synced both ways with the request; for Server Actions / Route Handlers; swallow cookie-write errors during SSR rendering (the proxy refreshes them centrally)
 
 ### `service.ts` — service_role trusted-write client
-- `createServiceClient()` — bypasses RLS; only for pipeline writes and city create/delete; **never import in client components** (would leak the service_role key)
+- `createServiceClient()` — Creates a server-only `service_role` client that bypasses RLS. Trusted operations include weather writes, city changes, forecast persistence, and conversation message writes.
 
 ### `proxy.ts` — session-refresh middleware
 - `updateSession(request, supabaseResponse)` — sync/refresh auth cookies on the response already produced by intl (must reuse the passed response — rebuilding loses the rewrite); returns `{response, user}` for the root proxy's route guard
@@ -358,12 +365,15 @@ Main-agent chat module, split like forecast-agent: `agent/` holds the main agent
 
 ### `layout.tsx` — root layout
 `generateStaticParams` (zh/en static routes), `generateMetadata`; wraps children in `NextIntlClientProvider` (messages) + `QueryProvider` + `TooltipProvider` + `ToastProvider`.
+Body text uses Geist. The browser loads Geist Mono when charts, tables, or code blocks use it.
 
 ### `page.tsx` — landing page
 `Navbar` + `Body` + `Footer` stacked vertically (the unauthenticated entry).
+On narrow screens, the brand and language selector occupy the first row, with log-in and sign-up links below. The header and footer use adjacent text to name the brands.
 
 ### `login/page.tsx` / `register/page.tsx` / `forgot-password/page.tsx`
 `AuthCard` shell wrapping the corresponding form component.
+Its toolbar uses visible text for WeatherMind and alternative text for the AozoraDev logo.
 
 ### `dashboard/layout.tsx` — dashboard layout
 Server reads the session email, redirects unauthenticated users; `Sidenav` (admin flag toggles the logs entry) + `DashboardNavbar` + content area.
@@ -384,14 +394,22 @@ Resolves `?city=` to one city → fetches that city's three-source `weather_curr
 
 ---
 
-## 8. `app/api/` — Route Handlers (/api bypasses the proxy; self-authenticate)
+## 8. `app/api/` and `api/` — Route entry points and handlers
 
-### `api/ai-agent/forecast/route.ts` — forecast streaming endpoint
-- `POST(request)` — auth via the shared `requireUser` (401 when unauthenticated); the model config in the body is untrusted input, re-validated server-side with `modelConfigSchema`; errors before the stream starts return non-2xx JSON, errors after stream start go through in-band `error` events (SSE)
+`app/api/ai-agent/chat/route.ts` and `app/api/ai-agent/forecast/route.ts` export the corresponding `POST` handlers from the root `api/` directory. Requests to `/api` bypass the session proxy, so the handlers authenticate each request.
+
+### `api/ai-agent/shared/route-helpers.ts` — shared tools for chat and forecast
+- `requireUser()` — self-auth (`createClient` + `getUser`; returns a 401 Response when unauthenticated), returns the session alongside for RLS queries / param passing
+- `readJsonBody(request)` — parse the JSON body, failing as 400 "no-model"
+- `createSseResponse(run)` — SSE response construction (manual `ReadableStream` start mode per-event encoding, outer catch falls back to an in-band `error` event, finally closes); returns a Response with `SSE_RESPONSE_HEADERS`
+- Constant `SSE_RESPONSE_HEADERS` — the 4 SSE response headers
+
+### `api/ai-agent/forecast/handler.ts` — forecast streaming endpoint
+- `POST(request)` authenticates with the shared `requireUser` (401) and checks the city, locale, and model configuration with `forecastRequestBodySchema`. Invalid request bodies return `400` with `no-model`. Errors after streaming starts arrive as SSE `error` events.
 - Streaming via the shared `createSseResponse` (manual `ReadableStream` start mode per-event encoding + disconnect fallback); forwards `request.signal` for client disconnects; Next 16 note: no `runtime="edge"` (node:dns needs the Node runtime)
 
-### `api/ai-agent/chat/route.ts` — main-agent chat streaming endpoint
-- `POST(request)` — auth via the shared `requireUser` (401 unauthenticated); body validated with `chatRequestBodySchema` (400 on failure); conversation ownership check (RLS fallback, 404 `conversation-not-found`); **persists the user message via the atomic-append RPC `append_conversation_message`** (a single UPDATE appends at the row level, guarding against lost messages under concurrent tabs; returns the authoritative messages array), then runs the main-agent ReAct loop (`runReActLoopStream`, maxSteps 6, per-step 300s timeout): messages via `buildMainAgentMessages` (includes today's reference date), tools via `buildMainAgentTools` (query city / read forecast / delegate generation to the sub-agent); the consume loop accumulates tool observations via `reduceToolEvent` (city names + forecast metrics); streaming via `createSseResponse`, only delta/rollback/done/error are forwarded (**final answer only** — the tool steps' thought/tool events are consumed, thought text is rolled back; **when a successful forecast was accumulated it emits a `{type:"a2ui"}` card message before done**); **the assistant reply is persisted in the `result` branch (same RPC, with usage and a2ui) before `done` is sent** — by the time `done` arrives a refreshed client always reads the full reply, and a persist failure sends `error` rather than claiming success; done forwards `result.usage`; **`request.signal` is forwarded** — a client disconnect aborts the in-flight LLM call to save tokens, and the reply is not persisted (only the user message remains)
+### `api/ai-agent/chat/handler.ts` — main-agent chat streaming endpoint
+- `POST(request)` — Checks the user with `requireUser` (401), the body with `chatRequestBodySchema` (400), and conversation ownership (404 `conversation-not-found`). It appends the user message atomically with `append_conversation_message` and uses the returned history for `buildMainAgentMessages`, including the current reference date. `runReActLoopStream` calls tools from `buildMainAgentTools`, runs up to six steps with a 300-second timeout per step, and forwards `request.signal`. The route collects city names and forecast metrics with `reduceToolEvent` and streams `delta`, `rollback`, `a2ui`, `done`, and `error` through `createSseResponse`. It uses the same RPC to save the assistant reply, token usage, and any available card messages before emitting the card and `done`. Persistence failures produce an `error` event.
 
 ---
 
@@ -409,6 +427,8 @@ Resolves `?city=` to one city → fetches that city's three-source `weather_curr
 - `field-error.tsx` — renders schema issue messages (message = i18n key)
 
 ### `components/dashboard/forecast/`
+- `forecast-card-shell.tsx` — shared shell for the forecast/reasoning cards (tone gradient + top bar + status dot + phase + scroll passthrough)
+- `weather-city-card.tsx` — current-weather card for the city's three providers
 - `forecast-view.tsx` — forecast page view: city select (navigates to a new `?city=`), admin manual refresh, latest run status, left city card + right reasoning card (equal height), "Generate" button (enabled when a model is configured) → streamed rendering via `useForecastStream`
 - `forecast-agent-card.tsx` — ForecastAgent result card: streamed Markdown rendering, metrics grid + Markdown (new rows) / legacy structured fallback, guarded error codes
 - `forecast-metrics-grid.tsx` — 9 metric icon cards (high/low/poP/precip level/condition/wind/humidity/confidence/risk); values from authoritative DB fields
@@ -417,7 +437,7 @@ Resolves `?city=` to one city → fetches that city's three-source `weather_curr
 ### `components/dashboard/ai-agent/`
 - `ai-agent-view.tsx` — chat page main view ("use client"): conversation sidebar + chat area; `useHydrated` checks modelConfig after mount (null on SSR), null → `router.replace("/dashboard/ai-agent/setup")` (no first-paint misredirect); chat area is keyed by conversationId, switching remounts it
 - `conversation-list.tsx` — sidebar: "New chat" button + conversation list (active highlight, hover delete icon, confirm Dialog); drives `createConversationAction` / `deleteConversationAction`, then `router.refresh()` + navigation; fallback title when empty
-- `chat-panel.tsx` — chat panel: message list (auto-scroll) + input area (Enter sends / Shift+Enter newline, disabled when trimmed-empty or streaming); `useChatStream` streamed rendering, appends assistant on done (with usage and the a2ui card message series) + refresh; errors mapped to i18n copy + partial reply greyed out
+- `chat-panel.tsx` renders replies through `useChatStream` and scrolls the message list. Click or press Enter to send, or press Shift+Enter for a new line. Sending is disabled for blank drafts and during streaming. `lib/ai-agent/common/chat-keyboard.ts` preserves the draft when Enter confirms an input method candidate. Completion appends the reply with usage and a2ui and refreshes the page. Errors dim the partial reply and show a localized message.
 - `message-bubble.tsx` — message bubbles: user right-aligned primary bubble, assistant left-aligned `<Markdown>` card; streaming indicator dots; assistant messages with `usage` render a token-usage footer below (mirrors the forecast card); messages with `a2ui` (the server-templated card message series) render `<A2uiCard>` below the markdown
 - `a2ui-card.tsx` — renders a server-issued a2ui card ("use client"): one independent `MessageProcessor([aiAgentCatalog])` (basicCatalog + custom MetricTile, below) per card, subscribes to surface create/delete to sync the list, renders `<A2uiSurface>` natively; `injectStyles` injects structural styles idempotently (skipped during SSR); `processMessages` is guarded by a message-reference change so StrictMode's double mount can't reprocess the same createSurface, and a failure degrades the whole card to an empty render without blocking the chat. The outer shell borrows the forecast-agent result card's visual language (ForecastCardShell success tone): green-gradient container + top color bar + rounded border and shadow; legacy Card-rooted messages from the DB carry an opaque background/border, neutralized via the `--a2ui-card-*` CSS variables so the gradient shows through
 - `a2ui-catalog.tsx` — ai-agent custom a2ui catalog ("use client"): appends the `MetricTile` component (createComponentImplementation + `metricTileSchema`) to basicCatalog; MetricTile maps the server-issued icon/chip semantic keys to lucide icons + colored icon chips, matching the forecast page's ForecastMetricsGrid conventions (ICONS and CHIPS lookup tables, unknown keys fall back)
@@ -432,6 +452,7 @@ Resolves `?city=` to one city → fetches that city's three-source `weather_curr
 - `history-charts.tsx` — 4 KPI tiles + temperature-trend line (3 sources × high/low + cross-source band) + daily precipitation bars + weather-distribution cards
 
 ### `components/dashboard/`
+- `weather-source-display.ts` — shared provider colors and display order for the forecast card, history charts, and history table
 - `logs/logs-view.tsx` — read-only `weather_runs` table (status pill, trigger, cell counts, JST times)
 - `navbar.tsx` — top bar: breadcrumb + language toggle + email + logout
 - `sidenav.tsx` — fixed sidebar: brand + icon nav (logs admin-only; no-href items render disabled)
@@ -441,8 +462,8 @@ Resolves `?city=` to one city → fetches that city's three-source `weather_curr
 
 ### `components/notlogin/`
 - `body.tsx` — landing hero + two feature cards + login/GitHub buttons
-- `navbar.tsx` — landing top nav (brand + language toggle + login/register)
-- `footer.tsx` — single-line brand footer
+- `navbar.tsx` — landing navigation with a 28 px brand logo, language toggle, and login and registration links
+- `footer.tsx` — single-line brand footer with two 12 px logos
 
 ### `components/providers/`
 - `query-provider.tsx` — root TanStack Query provider; mutation retry disabled (prevents duplicate submits)
@@ -451,13 +472,11 @@ Resolves `?city=` to one city → fetches that city's three-source `weather_curr
 - `button.tsx` — `ButtonBlue` / `ButtonGreen` brand buttons
 - `data-table.tsx` — generic read-only table (blue accent bar, empty state, optional sticky-header scroll); exports `DataTable` / `DataTableRow`; optional `pagination` prop renders the pagination bar below the table (hidden on a single page); in `scrollable` mode it fills the parent's height with an inner scroll and the pagination bar pinned at the bottom
 - `table-pagination.tsx` — generic pagination bar (`TablePagination`): total count · fixed page size of 20 (no switching), prev / page indicator / next; data-source-agnostic — cities/logs inject URL-navigation callbacks, history injects client-side slice callbacks
-- `forecast-card-shell.tsx` — shared shell for the forecast/reasoning cards (tone gradient + top bar + status dot + phase + scroll passthrough)
 - `grid-background.tsx` — light paper-grid background
 - `language-toggle.tsx` — zh/en capsule switcher
 - `liquid-glass-card.tsx` — frosted-glass card
 - `markdown.tsx` — react-markdown + GFM rendering, elements mapped to shadcn-style classes
 - `toast.tsx` — `ToastProvider` + `useToast()` (success/error/info)
-- `weather-city-card.tsx` — per-city three-source current-weather card; also exports shared `WEATHER_SOURCES` / `SOURCE_COLORS`
 
 ### `components/ui/` — shadcn primitives
 `breadcrumb` / `button` / `card` / `chart` / `dialog` / `input` / `label` / `select` / `skeleton` / `table` / `textarea` / `tooltip` — thin presentational wrappers over `@base-ui/react` (use variants/className; don't modify the source).
@@ -467,8 +486,8 @@ Resolves `?city=` to one city → fetches that city's three-source `weather_curr
 ## 10. `hooks/` — React hooks
 
 ### `use-sse-stream.ts`
-- `useSseStream({url, model, buildBody, onTransportError, onNoBodyError, onParseError, decodeError, onEvent, onReset, onError})` — shared SSE transport hook: POST + `getReader` chunk reads + `lib/weather/sse` parsing, dispatching each event to `onEvent` (ctx provides `markDone` / `fail`); owns the state machine (idle/streaming/done/error) + AbortController + network fallback + error-code mapping; returns `{status, errorCode, start(params), cancel, reset}`. Duplicate `start` while a request is in flight is ignored (guards against rapid double-send), and a new `start` first clears the previous run's accumulated content via `onReset` (prevents stale text bleeding into a retry / later turns). When the stream closes normally without a terminal event (server-side abnormal disconnect / proxy cutoff) it falls back to `onTransportError` instead of hanging in `streaming`. Shared by `useForecastStream` / `useChatStream`
-- This is the sanctioned exception to "no bare fetch in the client" (TanStack Query can't carry true streaming)
+- `useSseStream({url, model, buildBody, onTransportError, onNoBodyError, onParseError, decodeError, onEvent, onReset, onError})` — Sends a POST, parses SSE chunks using `lib/transport/sse`, and hands each event to `onEvent` with `markDone` and `fail` callbacks. It manages cancellation, errors, and the `idle` / `streaming` / `done` / `error` state for both stream hooks. It returns `{status, errorCode, start(params), cancel, reset}`. While a request is active, repeated `start` calls are ignored. A new request clears prior content through `onReset`, and a stream that closes without a terminal event calls `onTransportError`.
+- Browser SSE requests use `fetch` in this hook so callers can consume the response body incrementally. Regular client queries use TanStack Query.
 
 ### `use-forecast-stream.ts`
 - `useForecastStream({cityId, locale, model, onDone, onError})` — forecast streaming hook (thin wrapper over `useSseStream`; event→content dispatch only): `delta` appends markdown, `agent_start` opens a timeline group, `thought`/`tool` join the owning agent's group, `rollback` trims thought text, `duplicate`/`done` finalize the re-read row and regroup by `react_trace`; returns `{state, start, cancel, reset}`
@@ -507,17 +526,19 @@ Resolves `?city=` to one city → fetches that city's three-source `weather_curr
 ## 12. `scripts/` and root files
 
 ### `scripts/weather-cron.ts` — GitHub Actions daily ingestion entry
-`runWeatherPipeline("cron")` → clear predictions (`clearPredictions`) → backfill truth (`backfillTruth`); logs the full summary; exits non-zero when the whole run fails (succeeded=0) so the workflow turns red. Never throws.
+Runs `runWeatherPipeline("cron")` and logs the summary. It then attempts to clear forecasts with `clearPredictions` and backfill reference observations with `backfillTruth`. The script exits with a nonzero status when the ingestion run reports `failed`. Cleanup and backfill errors are logged separately.
 
 ### `proxy.ts` — root middleware (next-intl + Supabase)
-Runs `intlMiddleware` to negotiate the locale, then `updateSession` to refresh the session; `PUBLIC_PATHS` whitelist drives the route guard (unauthenticated → `/`, authenticated → `/dashboard`). Helpers `localeOf` / `stripLocale` / `guardTarget` (exported for unit tests).
+Runs `intlMiddleware` to resolve the locale, then calls `updateSession` on the same response. The guard sends unauthenticated users to `/` when they request protected pages and sends authenticated users to `/dashboard` when they request a `PUBLIC_PATHS` page. Tests cover the `localeOf`, `stripLocale`, and `guardTarget` helpers.
 
-### `next.config.ts` — next-intl plugin + `experimental.rootParams`
-### `vitest.config.ts` — jsdom env, setup file, `@` alias, v8 coverage scoped to `lib/` and `supabase/`
-### `vitest.setup.ts` — imports jest-dom matchers
-### `stryker.config.json` — mutation-testing whitelist (only mutates tested lib/supabase sources), 80% break
+### `next.config.ts` — next-intl and proxy URLs
+
+Next.js 16.5 provides `next/root-params` by default. `skipProxyUrlNormalize` preserves the original URL so the default-locale rewrite stays internal when the server binds to `127.0.0.1`.
+### `vitest.config.ts` — discovers tests under `test/` and configures jsdom and the `@` alias. V8 measures coverage for `lib/`, `supabase/`, and `api/ai-agent/shared/route-helpers.ts`.
+### `test/vitest.setup.ts` — imports jest-dom matchers
+### `stryker.config.json` — mutation whitelist for weather, agents, Supabase, and the shared Agent API route helper. The threshold is 80%.
 ### `.github/workflows/ci.yml` — push/PR to main: typecheck → lint → build; separate job runs tests with coverage and uploads to Codecov (OIDC)
-### `.github/workflows/stryker.yml` — PR-triggered targeted mutation on changed, tested sources
+### `.github/workflows/stryker.yml` — scopes PR mutation testing to changed source files on the whitelist with a mirrored suite under `test/`.
 ### `.github/workflows/weather-cron.yml` — daily 15:00 UTC run of `scripts/weather-cron.ts`
 
 ---

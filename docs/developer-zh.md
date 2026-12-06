@@ -1,9 +1,9 @@
 # WeatherMind 模块开发文档
 
-本文档按模块罗列每个文件的作用、关键方法/函数及其用途，供人查阅。
-与 `quickstart-zh.md`（整体流程）互补：这里是「文件级地图」，那里是「核心链路」。
+按模块查阅文件职责和关键函数。
+需要了解跨模块的完整流程时，参阅 `quickstart-zh.md`。
 
-> 维护约定：代码变动需同步更新本文档（见 `.claude/rules/docs-sync.md`）。agent 请勿把本文档当作编码依据。
+> 文档同步规则见 `AGENTS.md`。实现细节以源码和测试为准。
 
 ---
 
@@ -11,11 +11,13 @@
 
 ```
 app/[locale]/          页面（zh 默认无前缀 / en 走 /en）
-app/api/ai-agent/       Route Handler（/api 不走 proxy，自带鉴权）
+app/api/               Next.js 路由入口，负责导出各接口的 HTTP 方法
+api/ai-agent/          聊天、预报的接口实现与共用工具
 components/             组件（dashboard/auth/notlogin/ui-preset/ui）
 hooks/                  React hooks（流式预报 / 模型配置 / 元素高度）
 i18n/                   next-intl 路由与消息
-lib/weather/            天气采集管道（providers → http → pipeline → 落库）
+lib/weather/            天气源适配、采集与城市查询
+lib/transport/          天气源与模型请求共用的 HTTP 封装及 SSE 解析
 lib/agent-core/         通用 AI/ReAct 基建（chat 调用 + ReAct 循环 + 多 agent 编排 + SSRF，两个 Agent 共用）
 lib/forecast-agent/     确定性集成引擎 + AI 解读（ReAct 流式）
 lib/ai-agent/           AI 助手对话（主 Agent 提示词/工具 + 会话库操作 + 聊天 SSE）
@@ -29,18 +31,27 @@ proxy.ts                根中间件（intl 协商 + 会话刷新 + 路由守卫
 
 ---
 
-## 1. `lib/weather/` — 天气采集管道
+### `lib/transport/` — 共享 HTTP 与 SSE 传输
 
-多源（Open-Meteo / OpenWeatherMap / WeatherAPI.com）采集 → 归一化 → 落库。核心入口 `runWeatherPipeline` / `runWeatherBackfill`。
-
-### `http.ts` — 唯一网络封装
-全项目天气/模型请求只走这里的 fetch 封装，不引 axios/ky。
-- `fetchJson(url, init?, timeoutMs?)` — 拉取并解析 JSON；网络异常归 `network`、非 2xx 归 `http`，**绝不抛错**；`no-store` 禁缓存，可选 `AbortSignal.timeout` 限时
-- `fetchStream(url, init?, timeoutMs?)` — 流式 fetch（AI/SSE 场景），不读 body；`redirect:"manual"` 禁跟随重定向（SSRF 防护）；body 缺失归 `network`
+#### `http.ts` — 唯一网络封装
+天气数据源、服务端模型调用和浏览器模型列表查询共用这一层。
+- `fetchJson(url, init?, timeoutMs?)` — 请求并解析 JSON，使用 `cache: "no-store"`，支持可选超时。请求或 JSON 解析失败返回 `network`，非 2xx 返回 `http`。
+- `fetchStream(url, init?, timeoutMs?)` — 返回响应供调用方流式读取。使用 `redirect: "manual"` 禁止跟随重定向，响应体缺失时返回 `network`。
 - 信号合并：外部 `init.signal`（客户端断线）与 `timeoutMs` 用 `AbortSignal.any` 合并，任一触发即取消；仅其一/都缺省时直接透传/省略（`fetchJson` 同规则）
 
+#### `sse.ts` — SSE 帧解析纯函数
+- `splitSseEvents(buffer)` — 按 `\n\n` 切完整事件块（容错 `\r\n`），返回 `{blocks, rest}`
+- `extractDataPayload(block)` 把同一事件的 `data:` 行用换行符拼成一条消息，由调用方统一解析 JSON。
+- `isDonePayload(payload)` — 判 `[DONE]` 哨兵
+
+---
+
+## 1. `lib/weather/` — 天气采集管道
+
+采集管道将 Open-Meteo、OpenWeatherMap 和 WeatherAPI.com 的数据归一化后写入数据库。`runWeatherPipeline` 负责采集，`runWeatherBackfill` 回填每日历史快照。
+
 ### `pipeline.ts` — 采集管道主流程
-- `runWeatherPipeline(trigger)` — 主入口：读启用城市 × 每源并发拉取→落库→清理 7 天前快照→写 `weather_runs`；单格失败隔离、整轮永不抛错，返回 `RunSummary`
+- `runWeatherPipeline(trigger)` — 并发采集启用城市的各数据源，写入快照，清理 7 天前的快照，并记录 `weather_runs`。单个组合失败时，将错误记录到 `RunSummary`，其他组合继续采集。
 - `runWeatherBackfill(days)` — 历史回填：只写 `weather_daily`（temperature 取高低温均值）、按城市时区窗口过滤、不做窗口清理
 - 内部：`writeCell`（实时+每日快照 upsert）、`writeDailyRow`（当日快照，预报缺当天 slot 时用实时兜底）、`writeBackfillDay`、`cleanupAfterRun`（清理 7 天前）、`openRun`/`finalizeRun`（运行记录）
 - 类型：`RunSummary`、`RunStatus`（success/partial/failed）、`CellError`
@@ -59,6 +70,9 @@ proxy.ts                根中间件（intl 协商 + 会话刷新 + 路由守卫
 
 ### `view-types.ts` — 展示层 DB 行类型
 仅类型，无运行逻辑。定义 `CityRow`/`CurrentRow`/`DailyRow`/`RunRow`/`TruthRow`（snake_case，对应迁移表结构），`ForecastRow` re-export 自 `schemas/forecast-agent.ts`（单一来源防漂移）。
+
+### `city-queries.ts` — 预报与历史页共用的城市查询
+- `listActiveCities(session)` — 使用页面的 Supabase 会话读取启用城市，按英文名升序排列。无数据时返回空列表。
 
 ### `resolve-city.ts` — 城市参数解析（服务端）
 - `resolveCityParam(cities, rawCity, pathname)` — 解析 `?city=` 为唯一城市：name_en 不区分大小写匹配，回退东京再退第一个；缺失/无效时 `redirect` 补齐规范 URL
@@ -84,11 +98,6 @@ proxy.ts                根中间件（intl 协商 + 会话刷新 + 路由守卫
 ### `errors.ts` — 受限错误码
 - 类型 `WeatherErrorCode` / `CityErrorCode`；类 `WeatherError` / `CityError`（携带 `code` 供客户端取 i18n 文案）
 
-### `sse.ts` — SSE 帧解析纯函数
-- `splitSseEvents(buffer)` — 按 `\n\n` 切完整事件块（容错 `\r\n`），返回 `{blocks, rest}`
-- `extractDataPayloads(block)` — 剥 `data:` 壳取 payload，支持多行 data
-- `isDonePayload(payload)` — 判 `[DONE]` 哨兵
-
 ### `providers/index.ts` — 适配器契约与注册表
 - 类型 `ProviderAdapter`（`source`/`fetchCurrentAndForecast`/`fetchDailyHistory`）、`AdapterErrorCode`、`HistoryDay`
 - 常量 `providers` = [openMeteo, openWeather, weatherApi]；新增源实现契约并注册即可
@@ -106,7 +115,7 @@ proxy.ts                根中间件（intl 协商 + 会话刷新 + 路由守卫
 
 ## 2. `lib/agent-core/` — 通用 AI/ReAct 基建（两个 Agent 共用）
 
-OpenAI 兼容 chat 调用 + ReAct 循环 + SSRF 防护，不依赖任何 Agent 领域逻辑；forecast-agent / ai-agent 共用。
+两个 Agent 共用这里的 OpenAI 兼容模型调用、ReAct 循环和服务端请求防护。
 
 ### `chat.ts` — OpenAI 兼容 chat 共享原语
 - `assertPublicBaseUrl(baseUrl)` — SSRF 前置（字面量白名单 + DNS 复核），返回错误码或 null
@@ -116,7 +125,7 @@ OpenAI 兼容 chat 调用 + ReAct 循环 + SSRF 防护，不依赖任何 Agent �
 - 类型：`ChatMessage`（system/user/assistant/tool）、`ChatTool`、`ProviderErrorCode`
 
 ### `chat-stream.ts` — 流式 chat 调用
-- `chatCompletionStream(params, opts?)` — 与 chat 同一 SSRF 前置；按 Content-Type 分发：SSE 流 / `application/json` 单帧降级 / 其余 parse。产出 `ChatStreamEvent`（`delta`/`tool`/`done`）；`opts.signal` 透传给 fetch（断线取消在途调用）
+- `chatCompletionStream(params, opts?)` — 检查模型端点，根据 Content-Type 解析 SSE 或单帧 JSON，产出 `delta`、`tool` 和 `done` 事件。将 `opts.signal` 传给请求，以支持取消。
 - 内部 `readSseChatStream` — 逐块读上游流、tool_calls 按 index 累计（**id/name 首现赋值、arguments 跨帧追加**——部分兼容端点每帧重复完整 id/name，按追加会拼出重复）、usage 从任意帧取；坏帧静默跳过；reader 提前 cancel 关流
 
 ### `react.ts` — ReAct 共享内核
@@ -139,23 +148,23 @@ OpenAI 兼容 chat 调用 + ReAct 循环 + SSRF 防护，不依赖任何 Agent �
 - `hostResolvesToPublic(host)` — 解析出的全部 A/AAAA 必须公网，防「公共域名解析到内网」
 
 ### `dns.ts` — DNS 解析隔离
-- `resolveHostAll(host)` — 包一层 `node:dns/promises.lookup({all:true})`；测试可 `vi.mock("./dns")`
+- `resolveHostAll(host)` — 封装 `node:dns/promises.lookup`，使用 `{ all: true }`。测试可 mock `@/lib/agent-core/dns`。
 
 ---
 
 ## 3. `lib/forecast-agent/` — 确定性集成 + AI 解读
 
-「先算后讲」：`engine/` 是纯函数数学内核（可复现、可单测），`agent/` 是提示词与工具注册表，ReAct 循环与 chat 原语由 `lib/agent-core/` 提供，`stream/` 是流式编排，`db/` 是持久化原语。天气数值一律由内核产出，AI 只把指标翻译成自然语言，从根上无法编造数字。
+`engine/` 计算可复现的预报指标，`agent/` 定义提示词与工具，`stream/` 组织 SSE 流程，`db/` 负责持久化。模型通过 `lib/agent-core/` 的共享调用与 ReAct 循环解读指标，生成的 Markdown 经校验后才保存为成功结果。
 
 ### `stream/stream.ts` — 流式编排（唯一生成入口）
 - `runForecastAgentStream(session, service, params)` — AsyncGenerator 产出 `ForecastAgentStreamEvent`：
   读既有→success/pending 直接 `duplicate`；failed 走 5 分钟冷却判定后重试；`claimPending` 认领唯一键 城×日×语言 → `predict` 集成 → `runSupervisedStream` 多 agent 编排 → `validateMarkdownDoc` 轻量校验 → `settleRow` 落库。
   事件类型：`status`（阶段）/`delta`/`thought`/`rollback`/`tool`（均带 `agentId`，delta 仅主管到达前端）/`agent_start`/`agent_end`（边界）/`duplicate`/`done`/`error`。
-  生成期失败统一落库 failed + `failed_at`；断线由 finally 兜底清理 pending 行。
+  生成失败时记录 `failed` 和 `failed_at`。生成中断时，`finally` 尝试删除 `pending` 行，删除失败则尝试标记为 `failed`。
 
 ### `agent/tools.ts` — ReAct 工具注册表
 - `buildTools({result, locale})` — 单个只读工具：
-  - `query_source(source)` — 回读某源原始预报快照（核对分歧用；get_metric 已移除——指标表内联在提示词里，原样再查一遍纯属重复）
+  - `query_source(source)` — 读取数据源快照，用于核对分歧。集成后的指标已随提示词提供。
   - 参数校验 JSON-schema 与 execute 内 zod 校验器同形；工具描述跟随 locale
 
 ### `agent/specialists.ts` — 预报生成的专家团注册
@@ -205,6 +214,10 @@ OpenAI 兼容 chat 调用 + ReAct 循环 + SSRF 防护，不依赖任何 Agent �
 - `buildSourceInputs(supabase, cityId, day)` — 组装当日各源输入（daily 为主 + current 补湿度/风）
 - `isWithinRetryCooldown(failedAt, now)` — 失败 5 分钟冷却判定；常量 `RETRY_COOLDOWN_MS`
 
+### `common/forecast-events.ts` — 预报 SSE 事件类型
+
+`ForecastAgentPhase` 和 `ForecastAgentStreamEvent` 定义预报编排和前端 Hook 共用的阶段与事件。
+
 ### `common/errors.ts` — ForecastAgent 错误码
 - 类型 `ForecastAgentErrorCode`：`no-model`/`retry-cooldown`/`insufficient-data`/`provider`/`parse`/`consistency`/`react-loop`/`generic`。编排与前端 hook/视图共享，避免 UI 反向依赖编排模块
 - `FORECAST_ERROR_CODES`（集合）+ `isForecastErrorCode(code)` — 已知码判定（UI 取 i18n 文案前过滤非法码，防御外部 error_code 漂移）
@@ -213,7 +226,7 @@ OpenAI 兼容 chat 调用 + ReAct 循环 + SSRF 防护，不依赖任何 Agent �
 
 ## 4. `lib/schemas/` — Zod 信任边界 schema（前后端共用）
 
-规则见 `.claude/rules/zod-usage.md`：只校验不可信输入，`z.infer` 推导类型，一处定义共用。
+在信任边界校验不可信数据。前后端共享同一份 schema，通过 `z.infer` 推导类型。
 
 ### `weather.ts` — 天气 canonical schema
 - `sourceSchema` / `conditionCategorySchema` — 数据源枚举 / 归一粗分类枚举
@@ -226,7 +239,7 @@ OpenAI 兼容 chat 调用 + ReAct 循环 + SSRF 防护，不依赖任何 Agent �
 - `reactTraceSchema` 等 — ReAct 轨迹（卡片读 jsonb 时 safeParse 兜底）；步骤含可选 `agent_id`（多 agent 编排后标记所属 agent，旧行 null 前端回落单组时间线）
 - `ForecastDbRow` — 预测行 snake_case 类型（对应 0006~0012 迁移）
 - `REASONING_HEADINGS`/`FORECAST_HEADINGS`/`splitMarkdownDoc` — Markdown 两段切分
-- `validateMarkdownDoc(md, result, opts?)` — 轻量校验：两段齐 + 高/低温与 poP 与集成结果容差内一致 + 温度/百分比防胡编钳制
+- `validateMarkdownDoc(md, result, opts?)` — 检查段落顺序、正文是否为空、最小长度，以及最高温、最低温和降水概率与集成结果的一致性。同时校验预报段的温度和百分比范围。
 - 通用 AI wire schema（`chatResponseSchema`/`chatUsageSchema`）已挪至 `agent-core.ts`
 
 ### `agent-core.ts` — 通用 AI wire schema（OpenAI 兼容 chat 响应）
@@ -286,7 +299,7 @@ OpenAI 兼容 chat 调用 + ReAct 循环 + SSRF 防护，不依赖任何 Agent �
 
 ### `ai-agent/` — AI 助手对话模块
 
-主 Agent 模块，按 forecast-agent 同款拆分：`agent/` 是主 Agent 的提示词与工具注册表，`common/` 是跨路由共享的错误码/事件契约/SSE 工具，`db/` 是会话增删的 Server Actions（持久化原语）。
+`agent/` 定义聊天提示词和工具，`common/` 提供路由共用的错误码、事件类型和 SSE 工具，`db/` 存放创建和删除会话的 Server Actions。
 
 ### `ai-agent/agent/prompt.ts` — 主 Agent 提示词（上下文 + 委托策略）
 - `buildMainAgentSystemPrompt(locale, today)` — 系统提示词按语言输出：身份（WeatherMind 天气主 Agent）、今日参考日期（JST）、平台背景（3 源数据 + 近 7 天历史快照 + 多源确定性集成）、意图分流（一般对话 / 没问权威预报的今天天气默认走 query_sources 给 3 源 / 历史天气走 query_weather_history / 问今日预报走 query_forecast→无数据则 generate_forecast / 超出覆盖如实说明）、铁律（数值必须来自工具、语言跟随用户、**预报去重复：拿到权威预报时 a2ui 图标卡片自动展示关键指标，正文只写简洁叙述、不输出指标表格**）。工具定义由请求的 tools 字段提供，提示词只给策略流程、不复述工具描述（省 token）
@@ -306,12 +319,6 @@ OpenAI 兼容 chat 调用 + ReAct 循环 + SSRF 防护，不依赖任何 Agent �
 
 ### `ai-agent/common/chat-events.ts` — 聊天 SSE 事件类型（纯类型）
 - `ChatSseEvent` — `{type:"delta",text}` / `{type:"rollback",chars}`（工具步思考文字回滚，不属于最终回答正文）/ `{type:"a2ui",messages}`（服务端模板化的卡片消息串，done 前到达）/ `{type:"done",content,usage}`（usage 为本次请求跨步累计 token 消耗，缺省 null）/ `{type:"error",code}`（code 取 `ProviderErrorCode` 或 "generic"）；聊天路由与客户端 hook 共用
-
-### `ai-agent/common/route-helpers.ts` — /api/ai-agent 流式路由共用工具
-- `requireUser()` — 自鉴权（`createClient` + `getUser`，未登录返回 401 Response），连同 session 一并返回供 RLS 查询/传参
-- `readJsonBody(request)` — 解析 JSON body，失败按 400 "no-model" 口径返回
-- `createSseResponse(run)` — SSE 响应构造（手动 `ReadableStream` start 模式逐事件编码、外层 catch 兜底带内 generic、finally close），返回带 `SSE_RESPONSE_HEADERS` 的 Response
-- 常量 `SSE_RESPONSE_HEADERS` — 4 个 SSE 响应头
 
 ### `ai-agent/db/conversation-actions.ts` — 会话增删 Server Actions（"use server"）
 - `createConversationAction()` — `getUser` 取 user.id（无 → unauthorized）→ service 客户端新建会话返回 id
@@ -334,7 +341,7 @@ OpenAI 兼容 chat 调用 + ReAct 循环 + SSRF 防护，不依赖任何 Agent �
 - `createClient()` — `createServerClient`（@supabase/ssr），认证 Cookie 与请求双向同步；供 Server Action / Route Handler 用；SSR 渲染期写 Cookie 异常吞掉交给 proxy 统一刷新
 
 ### `service.ts` — service_role 受信写客户端
-- `createServiceClient()` — 绕过 RLS，仅用于管道写入与城市增删；**切勿在客户端 import**（防泄漏 service_role key）
+- `createServiceClient()` — 创建仅供服务端使用的 `service_role` 客户端，可绕过 RLS。受信操作包括天气数据写入、城市增删、预报持久化和会话消息写入。
 
 ### `proxy.ts` — 会话刷新中间件
 - `updateSession(request, supabaseResponse)` — 在 intl 已产出的响应上同步/续期认证 Cookie（必须复用传入 response，重建丢 rewrite）；返回 `{response, user}` 供根 proxy 路由守卫
@@ -358,12 +365,15 @@ OpenAI 兼容 chat 调用 + ReAct 循环 + SSRF 防护，不依赖任何 Agent �
 
 ### `layout.tsx` — 根布局
 `generateStaticParams`（zh/en 两套静态路由）、`generateMetadata`；注入 `NextIntlClientProvider`（消息）+ `QueryProvider` + `TooltipProvider` + `ToastProvider`。
+正文使用 Geist。图表、表格和代码块用到 Geist Mono 时由浏览器按需加载。
 
 ### `page.tsx` — 落地页
 `Navbar` + `Body` + `Footer` 纵向堆叠（未登录入口）。
+窄屏导航首行显示品牌和语言切换，第二行显示登录和注册。页首和页脚的品牌图标由相邻文字提供名称。
 
 ### `login/page.tsx` / `register/page.tsx` / `forgot-password/page.tsx`
 `AuthCard` 外壳包裹对应表单组件。
+顶部工具条以可见文字显示 WeatherMind，AozoraDev 图标单独提供品牌名称。
 
 ### `dashboard/layout.tsx` — 仪表盘布局
 服务端读会话取邮箱，未登录兜底重定向；`Sidenav`（管理员标志控制日志入口显隐）+ `DashboardNavbar` + 内容区。
@@ -384,14 +394,22 @@ OpenAI 兼容 chat 调用 + ReAct 循环 + SSRF 防护，不依赖任何 Agent �
 
 ---
 
-## 8. `app/api/` — Route Handler（/api 不走 proxy，自带鉴权）
+## 8. `app/api/` 与 `api/` — 路由入口与接口实现
 
-### `api/ai-agent/forecast/route.ts` — 预报流式端点
-- `POST(request)` — 鉴权走公共 `requireUser`（未登录 401）；body 中 model 配置属不可信输入，服务端再过 `modelConfigSchema`；流开始前错误用非 2xx JSON 返回，流开始后一切错误走带内 `error` 事件（SSE）
+`app/api/ai-agent/chat/route.ts` 和 `app/api/ai-agent/forecast/route.ts` 分别从根目录 `api/` 导出对应的 `POST` 处理函数。`/api` 不经过会话 proxy，接口实现自行鉴权。
+
+### `api/ai-agent/shared/route-helpers.ts` — 聊天与预报接口共用工具
+- `requireUser()` — 自鉴权（`createClient` + `getUser`，未登录返回 401 Response），连同 session 一并返回供 RLS 查询/传参
+- `readJsonBody(request)` — 解析 JSON body，失败按 400 "no-model" 口径返回
+- `createSseResponse(run)` — SSE 响应构造（手动 `ReadableStream` start 模式逐事件编码、外层 catch 兜底带内 generic、finally close），返回带 `SSE_RESPONSE_HEADERS` 的 Response
+- 常量 `SSE_RESPONSE_HEADERS` — 4 个 SSE 响应头
+
+### `api/ai-agent/forecast/handler.ts` — 预报流式端点
+- `POST(request)` 用公共 `requireUser` 鉴权（401），再用 `forecastRequestBodySchema` 校验城市、语言和模型配置。无效请求体返回 `400` 和 `no-model`，流开始后的错误通过 SSE `error` 事件返回。
 - 流构造走公共 `createSseResponse`（手动 `ReadableStream` start 模式逐事件编码 + 断流兜底）；转发 `request.signal` 断线信号；Next 16 注意不设 `runtime="edge"`（node:dns 需 Node runtime）
 
-### `api/ai-agent/chat/route.ts` — 主 Agent 对话流式端点
-- `POST(request)` — 鉴权走公共 `requireUser`（未登录 401）；body 过 `chatRequestBodySchema`（失败 400）；会话归属校验（RLS 兜底，无行 404 `conversation-not-found`）；**用户消息经原子追加 RPC `append_conversation_message` 落库**（单条 UPDATE 行级追加，防多标签页读改写丢消息；返回权威 messages 数组）再进主 Agent ReAct 循环（`runReActLoopStream`，maxSteps 6、单步 timeout 300s）：消息经 `buildMainAgentMessages`（含今日参考日期）、工具经 `buildMainAgentTools`（查城市/查预报/委托子 Agent 生成）；消费循环用 `reduceToolEvent` 累积工具观察（城市名 + 预报指标）；流构造走 `createSseResponse`，只转发 delta/rollback/done/error（**只显示最终回答**，工具步的 thought/tool 消费不转发，思考文字经 rollback 回滚；**累积到成功预报时 done 前发 `{type:"a2ui"}` 卡片消息**）；**assistant 回复在 `result` 分支先落库（同一 RPC，带 usage 与 a2ui）再发 done**——done 到达时客户端刷新必然读到全量回复，落库失败发 error 不宣称成功；done 透传 `result.usage`；**转发 `request.signal`**——客户端断开即中止在途 LLM 调用省 token，回复不落库（只保留用户消息）
+### `api/ai-agent/chat/handler.ts` — 主 Agent 对话流式端点
+- `POST(request)` — 用 `requireUser` 鉴权（401），用 `chatRequestBodySchema` 校验请求体（400），检查会话归属（404 `conversation-not-found`）。使用 `append_conversation_message` 原子追加用户消息，再用 `buildMainAgentMessages` 将返回的历史和当日参考日期组装成模型消息。`runReActLoopStream` 使用 `buildMainAgentTools` 提供的工具，最多运行 6 步，每步超时 300 秒，并传递 `request.signal`。`reduceToolEvent` 收集城市名与预报指标，`createSseResponse` 发送 `delta`、`rollback`、`a2ui`、`done` 和 `error`。通过同一 RPC 保存助手回复、用量及可用的卡片消息后，再发送卡片和 `done`。保存失败时发送 `error`。
 
 ---
 
@@ -409,6 +427,8 @@ OpenAI 兼容 chat 调用 + ReAct 循环 + SSRF 防护，不依赖任何 Agent �
 - `field-error.tsx` — 渲染 schema issue 信息（message 即 i18n key）
 
 ### `components/dashboard/forecast/`
+- `forecast-card-shell.tsx` — 预报/推理卡共用外壳（tone 渐变 + 顶栏 + 状态点 + 阶段 + 滚动透传）
+- `weather-city-card.tsx` — 城市三源当前天气卡
 - `forecast-view.tsx` — 预报页视图：城市下拉切换（导航到新 `?city=`）、管理员手动刷新、最近运行状态、左列城市三源卡 + 右列推理卡（等高限高）、「预报当日」按钮（配模型才可点）→ `useForecastStream` 流式渲染
 - `forecast-agent-card.tsx` — ForecastAgent 结果卡：流式 Markdown 渲染、指标网格 + Markdown（新行）/旧结构化行兜底、受限错误码展示
 - `forecast-metrics-grid.tsx` — 9 个指标图标卡（高/低/poP/降水等级/条件/风/湿度/置信度/风险），值取权威 DB 字段
@@ -417,7 +437,7 @@ OpenAI 兼容 chat 调用 + ReAct 循环 + SSRF 防护，不依赖任何 Agent �
 ### `components/dashboard/ai-agent/`
 - `ai-agent-view.tsx` — 聊天页主视图（"use client"）：左会话栏 + 右聊天区；`useHydrated` 检测挂载后判 modelConfig（SSR 恒 null），null → `router.replace("/dashboard/ai-agent/setup")`（防首屏误跳）；聊天区按 conversationId 键控，切换会话即重挂载
 - `conversation-list.tsx` — 会话栏：「新建对话」按钮 + 会话列表（active 高亮、hover 删除图标、Dialog 确认）；驱动 `createConversationAction`/`deleteConversationAction`，成功后 `router.refresh()` + 导航；空标题显示默认名
-- `chat-panel.tsx` — 聊天面板：消息列表（自动滚动）+ 输入区（Enter 发送/Shift+Enter 换行，trim 空或流式中禁用）；`useChatStream` 流式渲染，done 追加 assistant（携带 usage 与 a2ui 卡片消息串）+ refresh；error 映射 i18n 文案 + 半成品灰显
+- `chat-panel.tsx` — 聊天面板：消息列表自动滚动，`useChatStream` 渲染流式回复。点击或按普通 Enter 发送，Shift+Enter 换行。草稿空白或回复仍在生成时禁用发送。`lib/ai-agent/common/chat-keyboard.ts` 识别输入法确认回车，保留草稿。完成时追加带 usage 和 a2ui 的回复并刷新，失败时灰显部分回复并显示本地化错误。
 - `message-bubble.tsx` — 消息气泡：user 右对齐 primary 气泡、assistant 左对齐卡 `<Markdown>`；流式态显示指示点；带 usage 的 assistant 消息在下方渲染 token 消耗页脚（仿预报卡片 footer）；带 a2ui（服务端生成的卡片消息串）时在 markdown 下方渲染 `<A2uiCard>`
 - `a2ui-card.tsx` — 渲染服务端下发的 a2ui 卡片（"use client"）：每条消息独立 `MessageProcessor([aiAgentCatalog])`（basicCatalog + 自定义 MetricTile，见下），订阅 surface 创建/删除同步列表，`<A2uiSurface>` 原生渲染；`injectStyles` 幂等注入结构样式（SSR 跳过）；`processMessages` 以消息引用变化守卫防 StrictMode 双挂载重复处理，异常整体降级为空渲染不阻塞聊天。外层借 forecast-agent 结果卡（ForecastCardShell 成功态）视觉语言：绿色渐变容器 + 顶部色条 + 圆角边框阴影；DB 里旧 Card 根节点消息自带不透明背景/边框，用 CSS 变量（--a2ui-card-*）归零让渐变透出
 - `a2ui-catalog.tsx` — ai-agent 自定义 a2ui catalog（"use client"）：在 basicCatalog 上追加 `MetricTile` 组件（createComponentImplementation + `metricTileSchema`）；MetricTile 把服务端下发的 icon/chip 语义键映射到 lucide 图标 + 彩色图标块，与预报页 ForecastMetricsGrid 口径一致（图标表 ICONS、配色表 CHIPS，未知键兜底）
@@ -432,6 +452,7 @@ OpenAI 兼容 chat 调用 + ReAct 循环 + SSRF 防护，不依赖任何 Agent �
 - `history-charts.tsx` — 4 个 KPI 瓦片 + 温度趋势折线（三源 high/low + 跨源区间带）+ 每日降水柱状 + 天气分布卡
 
 ### `components/dashboard/`
+- `weather-source-display.ts` — 预报卡片、历史图表和历史表格共享的天气源配色与排列顺序
 - `logs/logs-view.tsx` — `weather_runs` 只读表格（状态 pill、触发方式、格数、JST 时间）
 - `navbar.tsx` — 顶部栏：面包屑 + 语言切换 + 邮箱 + 退出
 - `sidenav.tsx` — 固定侧栏：品牌 + 图标导航（日志项仅管理员，无 href 项渲染禁用态）
@@ -441,8 +462,8 @@ OpenAI 兼容 chat 调用 + ReAct 循环 + SSRF 防护，不依赖任何 Agent �
 
 ### `components/notlogin/`
 - `body.tsx` — 落地页 hero + 两个特性卡 + 登录/GitHub 按钮
-- `navbar.tsx` — 落地页顶栏（品牌 + 语言切换 + 登录/注册）
-- `footer.tsx` — 单行品牌页脚
+- `navbar.tsx` — 落地页顶栏（品牌 + 语言切换 + 登录/注册），品牌图标按 28 px 显示尺寸请求
+- `footer.tsx` — 单行品牌页脚，两枚品牌图标按 12 px 显示尺寸请求
 
 ### `components/providers/`
 - `query-provider.tsx` — 根 TanStack Query Provider，关闭 mutation 重试（防重复提交）
@@ -451,13 +472,11 @@ OpenAI 兼容 chat 调用 + ReAct 循环 + SSRF 防护，不依赖任何 Agent �
 - `button.tsx` — `ButtonBlue`/`ButtonGreen` 品牌按钮
 - `data-table.tsx` — 通用只读表格（蓝色强调栏、空态、可选吸顶滚动），导出 `DataTable`/`DataTableRow`；可选 `pagination` prop 在表底渲染分页条（单页不显示）；`scrollable` 时撑满父容器高度、表内滚动，分页条钉在底部
 - `table-pagination.tsx` — 通用分页条（`TablePagination`）：共 N 条 · 每页 20 条（页长固定，不提供切换）、上一页/页码/下一页；不感知数据来源，城市/日志注入 URL 导航回调、历史页注入前端切片回调
-- `forecast-card-shell.tsx` — 预报/推理卡共用外壳（tone 渐变 + 顶栏 + 状态点 + 阶段 + 滚动透传）
 - `grid-background.tsx` — 浅色网格背景
 - `language-toggle.tsx` — zh/en 切换胶囊
 - `liquid-glass-card.tsx` — 磨砂玻璃卡
 - `markdown.tsx` — react-markdown + GFM 渲染，元素映射 shadcn 风格类
 - `toast.tsx` — `ToastProvider` + `useToast()`（success/error/info）
-- `weather-city-card.tsx` — 城市三源当前天气卡；另导出 `WEATHER_SOURCES`/`SOURCE_COLORS` 共享常量
 
 ### `components/ui/` — shadcn 原语
 `breadcrumb`/`button`/`card`/`chart`/`dialog`/`input`/`label`/`select`/`skeleton`/`table`/`textarea`/`tooltip` —— 基于 `@base-ui/react` 的薄展示层封装（常规调整用 variant/className，不改源码）。
@@ -467,8 +486,8 @@ OpenAI 兼容 chat 调用 + ReAct 循环 + SSRF 防护，不依赖任何 Agent �
 ## 10. `hooks/` — React hooks
 
 ### `use-sse-stream.ts`
-- `useSseStream({url, model, buildBody, onTransportError, onNoBodyError, onParseError, decodeError, onEvent, onReset, onError})` — SSE 传输层通用 hook：POST 发起、`getReader` 逐块读、复用 `lib/weather/sse` 解析，逐事件回调 `onEvent`（ctx 提供 `markDone`/`fail`）；收敛状态机（idle/streaming/done/error）+ AbortController + 断网兜底 + 错误码映射；返回 `{status, errorCode, start(params), cancel, reset}`。在途期间重复 `start` 被忽略（防快速连点双请求），新一轮 `start` 先经 `onReset` 清上一轮累积内容（防重试/多轮残留拼接到新回复）。流正常关闭但未收到终态事件（服务端异常断开/代理掐断）归 `onTransportError`，不永久卡 streaming。`useForecastStream`/`useChatStream` 共用
-- 这是 rules/fetch-usage「客户端不裸 fetch」的受控例外（真流式 TanStack Query 无法承载）
+- `useSseStream({url, model, buildBody, onTransportError, onNoBodyError, onParseError, decodeError, onEvent, onReset, onError})` — 发送 POST 请求，用 `lib/transport/sse` 解析分块响应，将事件交给 `onEvent`，并提供 `markDone` 和 `fail` 回调。为两个流式 hook 统一管理取消、错误及 `idle` / `streaming` / `done` / `error` 状态。返回 `{status, errorCode, start(params), cancel, reset}`。请求期间忽略重复的 `start`，新请求通过 `onReset` 清空上次内容。流关闭时若没有终态事件，则调用 `onTransportError`。
+- SSE 请求在此 hook 内调用 `fetch`，以便逐块读取响应。普通客户端查询使用 TanStack Query。
 
 ### `use-forecast-stream.ts`
 - `useForecastStream({cityId, locale, model, onDone, onError})` — 预报流式 hook（useSseStream 薄封装，只做事件→内容分发）：`delta` 逐字追加 markdown、`agent_start` 开时间线分组、`thought`/`tool` 归入所属 agent 组、`rollback` 回滚思考文字、`duplicate`/`done` 定稿回读行并按 `react_trace` 重新分组；返回 `{state, start, cancel, reset}`
@@ -507,17 +526,19 @@ OpenAI 兼容 chat 调用 + ReAct 循环 + SSRF 防护，不依赖任何 Agent �
 ## 12. `scripts/` 与根目录
 
 ### `scripts/weather-cron.ts` — GitHub Actions 每日采集入口
-`runWeatherPipeline("cron")` → 清空预测表（`clearPredictions`）→ 回填真值（`backfillTruth`）；完整摘要打日志；全失败（succeeded=0）退出非零让工作流标红。恒不抛错。
+运行 `runWeatherPipeline("cron")` 并记录摘要，再尝试用 `clearPredictions` 清空预报，用 `backfillTruth` 回填参考观测。采集返回 `failed` 时，脚本以非零状态退出。清理和回填错误单独记录。
 
 ### `proxy.ts` — 根中间件（next-intl + Supabase）
-先 `intlMiddleware` 协商 locale，再 `updateSession` 刷新会话；`PUBLIC_PATHS` 白名单做路由守卫（未登录重定向 `/`，已登录重定向 `/dashboard`）。辅助函数：`localeOf`/`stripLocale`/`guardTarget`（均导出供单测）。
+先运行 `intlMiddleware` 确定语言，再在同一响应上调用 `updateSession`。未登录用户访问受保护页面时跳转到 `/`，已登录用户访问 `PUBLIC_PATHS` 中的页面时跳转到 `/dashboard`。测试覆盖 `localeOf`、`stripLocale` 和 `guardTarget`。
 
-### `next.config.ts` — next-intl 插件 + `experimental.rootParams`
-### `vitest.config.ts` — jsdom、setup、`@` 别名、v8 覆盖率只统计 `lib/` 与 `supabase/`
-### `vitest.setup.ts` — 引入 jest-dom matcher
-### `stryker.config.json` — 变异测试白名单（只变异「有测试」的 lib/supabase 源文件），80% break
+### `next.config.ts` — next-intl 与代理 URL
+
+Next.js 16.5 默认提供 `next/root-params`。`skipProxyUrlNormalize` 保留代理收到的原始 URL，避免绑定 `127.0.0.1` 时默认语言重写被当作跨站请求。
+### `vitest.config.ts` — 搜索 `test/` 下的测试，配置 jsdom 和 `@` 别名。v8 统计 `lib/`、`supabase/` 与 `api/ai-agent/shared/route-helpers.ts` 的覆盖率。
+### `test/vitest.setup.ts` — 引入 jest-dom matcher
+### `stryker.config.json` — 源码变异白名单，覆盖天气、Agent、Supabase 和 Agent API 共用路由工具。门槛为 80%。
 ### `.github/workflows/ci.yml` — push/PR 到 main：typecheck → lint → build；另 job 跑覆盖率上传 Codecov（OIDC）
-### `.github/workflows/stryker.yml` — PR 定向变异（变更文件中有测试的源）
+### `.github/workflows/stryker.yml` — 只对同时命中白名单并在 `test/` 下有对应测试的 PR 变更源文件运行定向变异。
 ### `.github/workflows/weather-cron.yml` — 每日 15:00 UTC 直跑 `scripts/weather-cron.ts`
 
 ---

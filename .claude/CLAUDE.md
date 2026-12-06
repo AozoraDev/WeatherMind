@@ -6,8 +6,10 @@ WeatherMind：Next 16.2（App Router）+ React 19.2 + Tailwind 4 + shadcn/ui + p
 
 目录：
 - `app/[locale]/` 页面；定时采集 `scripts/weather-cron.ts`
+- `app/api/` Next.js 路由入口；`api/ai-agent/` 聊天、预报的接口实现与共用工具
 - `supabase/` server.ts(会话)/service.ts(service_role 写)/proxy.ts(鉴权+刷新)/auth/migrations
-- `lib/weather/` providers(源 adapter)/http.ts(唯一 fetch)/pipeline/daily/mapping/actions.ts
+- `lib/weather/` providers(源 adapter)/pipeline/daily/mapping/actions.ts/city-queries.ts
+- `lib/transport/` 天气源和模型端点共用的 HTTP 封装与 SSE 帧解析
 - `lib/agent-core/` 通用 AI/ReAct 基建（chat 调用 + ReAct 循环 + 多 agent 编排 + SSRF，两个 Agent 共用）
 - `lib/forecast-agent/` 确定性集成引擎 + AI 解读（ReAct 流式）
 - `lib/ai-agent/` AI 助手对话（主 Agent 提示词/工具 + 会话库操作 + 聊天 SSE）
@@ -19,9 +21,9 @@ WeatherMind：Next 16.2（App Router）+ React 19.2 + Tailwind 4 + shadcn/ui + p
 - 别名 `@/*`；className 用 `cn()`；Conventional Commits
 - Next 16 有破坏性变更，写码前查 `node_modules/next/dist/docs/`
 - 逻辑代码简体中文注释（rules/comment-style.md）
-- 天气请求只走 `lib/weather/http.ts`；新数据源按 providers/adapter 契约注册
+- 天气源和模型端点请求走 `lib/transport/http.ts`，新数据源按 providers/adapter 契约注册
 - Supabase：会话 `createClient`；受信写 `createServiceClient`（service_role，**勿客户端 import**）
-- `/api` 不走 proxy，自带鉴权（照 `app/api/ai-agent/forecast`：`createClient`+`getUser`）
+- `/api` 不走 proxy，自带鉴权。聊天与预报接口共用 `api/ai-agent/shared/route-helpers.ts` 的 `requireUser`（`createClient` + `getUser`）
 
 规则（rules/ 按场景加载）：
 | 规则 | 适用 |
