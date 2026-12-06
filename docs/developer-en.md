@@ -35,7 +35,7 @@ proxy.ts                Root middleware (intl negotiation + session refresh + ro
 
 #### `http.ts` — the single network wrapper
 Weather adapters, server-side model calls, and browser model-list requests use these wrappers.
-- `fetchJson(url, init?, timeoutMs?)` — Fetches and parses JSON with `cache: "no-store"` and an optional timeout. Fetch and JSON parsing failures return `network`. Non-2xx responses return `http`.
+- `fetchJson(url, init?, timeoutMs?, onHttpError?)` — Fetches and parses JSON with `cache: "no-store"` and an optional timeout. Fetch and JSON parsing failures return `network`. Non-2xx responses go to the optional diagnostics callback before the function returns `http`.
 - `fetchStream(url, init?, timeoutMs?)` — Returns the response for the caller to read as a stream. Uses `redirect: "manual"` to prevent following redirects. A missing response body returns `network`.
 - Signal merge: the external `init.signal` (client disconnect) and `timeoutMs` are combined with `AbortSignal.any`; either one aborting cancels the request. When only one is present it is passed through, and when neither is present no signal is set (`fetchJson` follows the same rule)
 
@@ -58,6 +58,10 @@ Ingestion and history backfill share the active-city query, concurrent schedulin
 - `runWeatherBackfill(days)` — history backfill: writes `weather_daily` only (temperature = high/low mean), filters to the city-timezone window, no window pruning
 - `runWeatherJob` runs both workflows. `writeCell` upserts current weather and falls back to it when the forecast has no slots for today. `writeDailyRow` upserts daily snapshots for both workflows.
 - Types: `RunSummary`, `RunStatus` (success/partial/failed), `CellError`
+
+### `providers/request.ts` — upstream request diagnostics
+
+OpenWeather and WeatherAPI share `fetchProviderJson`, with a 15-second timeout per request. A failure logs the provider, city, endpoint path, backfill date, and error category. HTTP failures also include the status and any recognized numeric provider error code. The log contains only those fields, and adapters still return `AdapterErrorCode`.
 
 ### `daily.ts` — city-timezone date utilities (pure functions)
 - `toLocalDateKey(iso, timeZone)` — UTC ISO → local `YYYY-MM-DD` for a timezone (`Intl.formatToParts`, stable across environments)

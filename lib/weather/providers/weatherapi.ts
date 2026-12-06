@@ -8,7 +8,6 @@ import type {
 } from "@/lib/schemas/weather"
 import { normalizedWeatherSchema } from "@/lib/schemas/weather"
 import { daysAgoLocalDateKey } from "@/lib/weather/daily"
-import { fetchJson } from "@/lib/transport/http"
 import { kphToMps, mapWeatherApiCode } from "@/lib/weather/mapping"
 
 import type {
@@ -17,6 +16,7 @@ import type {
   HistoryResult,
   ProviderAdapter,
 } from "./index"
+import { fetchProviderJson } from "./request"
 
 // WeatherAPI.com：实时 /current + 预报 /forecast（days=3）两次调用，
 // 温度为 °C、气压为 mb（与 hPa 数值相同），风速 km/h 需转 m/s
@@ -139,16 +139,24 @@ export const weatherApi: ProviderAdapter = {
 
     const q = `${city.latitude},${city.longitude}`
     const [curRes, fcRes] = await Promise.all([
-      fetchJson(`${API_BASE}/current.json?key=${key}&q=${q}`),
-      fetchJson(`${API_BASE}/forecast.json?key=${key}&q=${q}&days=3`),
+      fetchProviderJson(
+        "weatherapi",
+        city,
+        `${API_BASE}/current.json?key=${key}&q=${q}`
+      ),
+      fetchProviderJson(
+        "weatherapi",
+        city,
+        `${API_BASE}/forecast.json?key=${key}&q=${q}&days=3`
+      ),
     ])
     if (!curRes.ok) return { ok: false, error: curRes.error }
     if (!fcRes.ok) return { ok: false, error: fcRes.error }
 
     const curParsed = waCurrentSchema.safeParse(curRes.json)
-    if (!curParsed.success) return { ok: false, error: "parse" }
+    if (!curParsed.success) return curRes.fail("parse")
     const fcParsed = waForecastSchema.safeParse(fcRes.json)
-    if (!fcParsed.success) return { ok: false, error: "parse" }
+    if (!fcParsed.success) return fcRes.fail("parse")
 
     const data: NormalizedWeather = {
       city,
@@ -178,14 +186,16 @@ export const weatherApi: ProviderAdapter = {
     const daily: HistoryDay[] = []
     for (let i = days - 1; i >= 0; i--) {
       const dayKey = daysAgoLocalDateKey(city.timezone, i)
-      const res = await fetchJson(
-        `${API_BASE}/history.json?key=${key}&q=${q}&dt=${dayKey}`
+      const res = await fetchProviderJson(
+        "weatherapi",
+        city,
+        `${API_BASE}/history.json?key=${key}&q=${q}&dt=${dayKey}`,
+        dayKey
       )
       if (!res.ok) return { ok: false, error: res.error }
       const parsed = waHistorySchema.safeParse(res.json)
-      if (!parsed.success) return { ok: false, error: "parse" }
-      if (!parsed.data.forecast.forecastday[0])
-        return { ok: false, error: "noData" }
+      if (!parsed.success) return res.fail("parse")
+      if (!parsed.data.forecast.forecastday[0]) return res.fail("noData")
       daily.push(mapHistoryDay(parsed.data, dayKey))
     }
     return { ok: true, daily }

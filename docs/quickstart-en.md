@@ -42,6 +42,7 @@ Key points:
 
 - **Adding a provider.** Implement `source`, `fetchCurrentAndForecast`, and `fetchDailyHistory` from `ProviderAdapter`, then register it in the `providers` array.
 - **Isolating failures.** The pipeline records errors by city and provider (`missingKey`, `network`, `http`, `parse`, `noData`, `db`) and continues with the other pairs. It writes the final status (`success`, `partial`, or `failed`) to `weather_runs`.
+- **Diagnosing partial failures.** Search for `天气源请求失败` in server runtime logs or the GitHub Actions ingestion step. Entries for OpenWeather and WeatherAPI include the endpoint path, city, backfill date when applicable, and error category. HTTP failures also include the status and any recognized provider error code. The logs omit API keys, query parameters, and raw responses.
 - **Write access.** Ingestion uses the server-side `service_role` client in `supabase/service.ts`, which bypasses RLS. Manual triggers check admin access through `lib/weather/admin.ts`.
 
 ### 2. ForecastAgent — how the day forecast is produced

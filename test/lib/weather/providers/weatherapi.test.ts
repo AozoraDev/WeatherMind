@@ -13,9 +13,9 @@ const city: CityPoint = {
   timezone: "Asia/Tokyo",
 }
 
-// 构造伪 fetch 响应：只暴露 adapter 用到的 ok + json 两个成员
+// 构造带明确 HTTP 状态的 JSON 响应。
 function jsonResponse(json: unknown, ok = true) {
-  return { ok, json: async () => json } as Response
+  return Response.json(json, { status: ok ? 200 : 500 })
 }
 
 // 单日历史响应：adapter 逐天请求，取 forecastday[0].day 的日汇总字段
@@ -46,10 +46,13 @@ describe("weatherApi 历史回填 fetchDailyHistory", () => {
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()
     vi.useRealTimers()
+    vi.restoreAllMocks()
   })
 
   it("逐天请求 history.json 并映射日汇总", async () => {
-    vi.mocked(fetch).mockResolvedValue(jsonResponse(historyPayload))
+    vi.mocked(fetch).mockImplementation(async () =>
+      jsonResponse(historyPayload)
+    )
     const result = await weatherApi.fetchDailyHistory(city, 7)
 
     expect(result.ok).toBe(true)
@@ -97,22 +100,96 @@ describe("weatherApi 历史回填 fetchDailyHistory", () => {
     expect(result).toEqual({ ok: false, error: "http" })
   })
 
+  it("记录实际失败的历史日期和 WeatherAPI 错误码", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(jsonResponse(historyPayload))
+      .mockResolvedValueOnce(
+        Response.json(
+          { error: { code: 2012, message: "test-key" } },
+          { status: 429 }
+        )
+      )
+
+    await expect(weatherApi.fetchDailyHistory(city, 7)).resolves.toEqual({
+      ok: false,
+      error: "http",
+    })
+
+    expect(warn.mock.calls.map(([, context]) => context)).toEqual([
+      {
+        source: "weatherapi",
+        city: "Tokyo",
+        endpoint: "/v1/history.json",
+        date: "2026-08-02",
+        error: "http",
+        httpStatus: 429,
+        providerCode: 2012,
+      },
+    ])
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("test-key")
+  })
+
+  it("非 JSON 错误响应仍保留 HTTP 状态且省略响应体", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    vi.mocked(fetch).mockResolvedValue(
+      new Response("test-key", { status: 502 })
+    )
+
+    await expect(weatherApi.fetchDailyHistory(city, 7)).resolves.toEqual({
+      ok: false,
+      error: "http",
+    })
+
+    expect(warn.mock.calls.map(([, context]) => context)).toEqual([
+      {
+        source: "weatherapi",
+        city: "Tokyo",
+        endpoint: "/v1/history.json",
+        date: "2026-08-01",
+        error: "http",
+        httpStatus: 502,
+      },
+    ])
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("test-key")
+  })
+
   it("history 响应解析失败返回 parse", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     vi.mocked(fetch).mockResolvedValue(jsonResponse({ forecast: {} }))
     const result = await weatherApi.fetchDailyHistory(city, 7)
     expect(result).toEqual({ ok: false, error: "parse" })
+    expect(warn.mock.calls.map(([, context]) => context)).toEqual([
+      {
+        source: "weatherapi",
+        city: "Tokyo",
+        endpoint: "/v1/history.json",
+        date: "2026-08-01",
+        error: "parse",
+      },
+    ])
   })
 
   it("history 缺 forecastday 返回 noData", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     vi.mocked(fetch).mockResolvedValue(
       jsonResponse({ forecast: { forecastday: [] } })
     )
     const result = await weatherApi.fetchDailyHistory(city, 7)
     expect(result).toEqual({ ok: false, error: "noData" })
+    expect(warn.mock.calls.map(([, context]) => context)).toEqual([
+      {
+        source: "weatherapi",
+        city: "Tokyo",
+        endpoint: "/v1/history.json",
+        date: "2026-08-01",
+        error: "noData",
+      },
+    ])
   })
 
   it("history 缺 totalprecip_mm 时降水按 0", async () => {
-    vi.mocked(fetch).mockResolvedValue(
+    vi.mocked(fetch).mockImplementation(async () =>
       jsonResponse({
         forecast: {
           forecastday: [

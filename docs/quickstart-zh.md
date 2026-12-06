@@ -42,6 +42,7 @@ flowchart LR
 
 - **添加数据源**。实现 `ProviderAdapter` 的 `source`、`fetchCurrentAndForecast` 和 `fetchDailyHistory`，再注册到 `providers` 数组。
 - **失败隔离**。按城市和数据源记录失败原因（`missingKey`、`network`、`http`、`parse`、`noData`、`db`），继续处理其他组合。整轮结果以 `success`、`partial` 或 `failed` 写入 `weather_runs`。
+- **排查部分失败**。在服务端运行日志或 GitHub Actions 采集步骤中搜索「天气源请求失败」。OpenWeather 和 WeatherAPI 的日志包含接口路径、城市、适用的回填日期和错误分类。收到 HTTP 错误时也会记录状态码及可识别的供应商错误码。日志省略密钥、查询参数和原始响应。
 - **权限**。采集使用服务端 `service_role` 客户端写入（`supabase/service.ts`），可绕过 RLS。手动触发时，服务端用 `lib/weather/admin.ts` 校验管理员身份。
 
 ### 2. ForecastAgent：当日预报怎么生成

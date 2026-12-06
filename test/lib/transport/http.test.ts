@@ -45,6 +45,17 @@ describe("fetchJson", () => {
     })
   })
 
+  it("诊断回调读取错误响应失败时仍返回 http", async () => {
+    const response = new Response("invalid JSON", { status: 502 })
+    mockFetch.mockResolvedValue(response)
+    const onHttpError = vi.fn(async (upstream: Response) => upstream.json())
+
+    await expect(
+      fetchJson("https://x.test/api", undefined, undefined, onHttpError)
+    ).resolves.toEqual({ ok: false, error: "http" })
+    expect(onHttpError).toHaveBeenCalledExactlyOnceWith(response)
+  })
+
   it("网络异常/解析失败 → network", async () => {
     mockFetch.mockRejectedValue(new Error("ECONNREFUSED"))
     await expect(fetchJson("https://x.test/api")).resolves.toEqual({

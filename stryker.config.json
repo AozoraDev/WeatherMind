@@ -28,6 +28,7 @@
     "lib/weather/providers/index.ts",
     "lib/weather/providers/open-meteo.ts",
     "lib/weather/providers/openweather.ts",
+    "lib/weather/providers/request.ts",
     "lib/weather/providers/weatherapi.ts",
     "lib/weather/resolve-city.ts",
     "lib/ai-agent/db/conversation-actions.ts",

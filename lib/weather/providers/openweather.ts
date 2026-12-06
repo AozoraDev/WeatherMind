@@ -8,7 +8,6 @@ import type {
 } from "@/lib/schemas/weather"
 import { normalizedWeatherSchema } from "@/lib/schemas/weather"
 import { daysAgoLocalDateKey } from "@/lib/weather/daily"
-import { fetchJson } from "@/lib/transport/http"
 import { mapOwmCode } from "@/lib/weather/mapping"
 
 import type {
@@ -17,12 +16,13 @@ import type {
   HistoryResult,
   ProviderAdapter,
 } from "./index"
+import { fetchProviderJson } from "./request"
 
 // OpenWeatherMap 免费档 2.5：实时 /weather + 预报 /forecast 两次调用，
 // units=metric → 温度 °C、风速 m/s、气压 hPa、降水 mm
 const API_BASE = "https://api.openweathermap.org/data/2.5"
 // 历史回填用 One Call 3.0 day_summary：按天返回权威日汇总（高/低温、降水），
-// 需 key 具备 One Call 3.0 权限（免费档含 1000 次/天，历史回查 1 个月）
+// 需 key 具备 One Call 3.0 权限。
 const DAY_SUMMARY_BASE =
   "https://api.openweathermap.org/data/3.0/onecall/day_summary"
 
@@ -158,16 +158,16 @@ export const openWeather: ProviderAdapter = {
 
     const query = `lat=${city.latitude}&lon=${city.longitude}&units=metric&appid=${key}`
     const [curRes, fcRes] = await Promise.all([
-      fetchJson(`${API_BASE}/weather?${query}`),
-      fetchJson(`${API_BASE}/forecast?${query}`),
+      fetchProviderJson("openweather", city, `${API_BASE}/weather?${query}`),
+      fetchProviderJson("openweather", city, `${API_BASE}/forecast?${query}`),
     ])
     if (!curRes.ok) return { ok: false, error: curRes.error }
     if (!fcRes.ok) return { ok: false, error: fcRes.error }
 
     const curParsed = owmCurrentSchema.safeParse(curRes.json)
-    if (!curParsed.success) return { ok: false, error: "parse" }
+    if (!curParsed.success) return curRes.fail("parse")
     const fcParsed = owmForecastSchema.safeParse(fcRes.json)
-    if (!fcParsed.success) return { ok: false, error: "parse" }
+    if (!fcParsed.success) return fcRes.fail("parse")
 
     const data: NormalizedWeather = {
       city,
@@ -195,10 +195,15 @@ export const openWeather: ProviderAdapter = {
     for (let i = days - 1; i >= 0; i--) {
       const dayKey = daysAgoLocalDateKey(city.timezone, i)
       const query = `lat=${city.latitude}&lon=${city.longitude}&date=${dayKey}&units=metric&appid=${key}`
-      const res = await fetchJson(`${DAY_SUMMARY_BASE}?${query}`)
+      const res = await fetchProviderJson(
+        "openweather",
+        city,
+        `${DAY_SUMMARY_BASE}?${query}`,
+        dayKey
+      )
       if (!res.ok) return { ok: false, error: res.error }
       const parsed = daySummarySchema.safeParse(res.json)
-      if (!parsed.success) return { ok: false, error: "parse" }
+      if (!parsed.success) return res.fail("parse")
       daily.push(mapDaySummary(parsed.data, dayKey))
     }
     return { ok: true, daily }

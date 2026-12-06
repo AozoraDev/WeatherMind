@@ -22,11 +22,12 @@ function combineSignal(
 }
 
 // 拉取并解析 JSON：网络异常归 network，非 2xx 归 http，绝不抛错。
-// timeoutMs 传入时用 AbortSignal.timeout 限时（AI 模型调用等慢接口用），超时归 network
+// timeoutMs 限制请求和响应体读取时间；onHttpError 可在返回 http 前读取错误详情。
 export async function fetchJson(
   url: string,
   init?: RequestInit,
-  timeoutMs?: number
+  timeoutMs?: number,
+  onHttpError?: (response: Response) => Promise<void>
 ): Promise<FetchJsonResult> {
   try {
     const res = await fetch(url, {
@@ -36,7 +37,14 @@ export async function fetchJson(
       headers: { accept: "application/json", ...init?.headers },
       signal: combineSignal(init?.signal, timeoutMs),
     })
-    if (!res.ok) return { ok: false, error: "http" }
+    if (!res.ok) {
+      try {
+        await onHttpError?.(res)
+      } catch {
+        // 诊断失败时仍保留已收到的 HTTP 错误分类。
+      }
+      return { ok: false, error: "http" }
+    }
     return { ok: true, json: await res.json() }
   } catch {
     return { ok: false, error: "network" }

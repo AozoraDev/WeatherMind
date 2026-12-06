@@ -13,9 +13,9 @@ const city: CityPoint = {
   timezone: "Asia/Tokyo",
 }
 
-// 构造伪 fetch 响应：只暴露 adapter 用到的 ok + json 两个成员
+// 构造带明确 HTTP 状态的 JSON 响应。
 function jsonResponse(json: unknown, ok = true) {
-  return { ok, json: async () => json } as Response
+  return Response.json(json, { status: ok ? 200 : 500 })
 }
 
 // 合法实时载荷（main 必填，weather 至少一项）
@@ -69,6 +69,7 @@ describe("openWeather 适配器", () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()
+    vi.restoreAllMocks()
   })
 
   it("缺 API key 返回 missingKey，不发请求", async () => {
@@ -79,11 +80,48 @@ describe("openWeather 适配器", () => {
   })
 
   it("非 2xx 返回 http", async () => {
-    vi.mocked(fetch).mockResolvedValue(
+    vi.mocked(fetch).mockImplementation(async () =>
       jsonResponse({ message: "bad key" }, false)
     )
     const result = await openWeather.fetchCurrentAndForecast(city)
     expect(result).toEqual({ ok: false, error: "http" })
+  })
+
+  it("分别记录实时和预报接口的上游 HTTP 错误", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(
+        Response.json({ cod: "401", message: "test-key" }, { status: 401 })
+      )
+      .mockResolvedValueOnce(Response.json({ cod: 429 }, { status: 429 }))
+
+    await expect(openWeather.fetchCurrentAndForecast(city)).resolves.toEqual({
+      ok: false,
+      error: "http",
+    })
+
+    expect(warn).toHaveBeenCalledTimes(2)
+    expect(warn.mock.calls.map(([, context]) => context)).toEqual(
+      expect.arrayContaining([
+        {
+          source: "openweather",
+          city: "Tokyo",
+          endpoint: "/data/2.5/weather",
+          error: "http",
+          httpStatus: 401,
+          providerCode: 401,
+        },
+        {
+          source: "openweather",
+          city: "Tokyo",
+          endpoint: "/data/2.5/forecast",
+          error: "http",
+          httpStatus: 429,
+          providerCode: 429,
+        },
+      ])
+    )
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("test-key")
   })
 
   it("网络异常返回 network", async () => {
@@ -205,7 +243,9 @@ describe("openWeather 历史回填 fetchDailyHistory", () => {
   })
 
   it("逐天请求 day_summary，映射高低温/降水，条件列置 null", async () => {
-    vi.mocked(fetch).mockResolvedValue(jsonResponse(daySummaryPayload))
+    vi.mocked(fetch).mockImplementation(async () =>
+      jsonResponse(daySummaryPayload)
+    )
     const result = await openWeather.fetchDailyHistory(city, 7)
 
     expect(result.ok).toBe(true)
@@ -256,7 +296,7 @@ describe("openWeather 历史回填 fetchDailyHistory", () => {
   })
 
   it("day_summary 缺 precipitation 时降水按 0", async () => {
-    vi.mocked(fetch).mockResolvedValue(
+    vi.mocked(fetch).mockImplementation(async () =>
       jsonResponse({
         date: "2026-08-01",
         temperature: { min: 22.0, max: 29.5 },

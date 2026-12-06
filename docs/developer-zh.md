@@ -35,7 +35,7 @@ proxy.ts                根中间件（intl 协商 + 会话刷新 + 路由守卫
 
 #### `http.ts` — 唯一网络封装
 天气数据源、服务端模型调用和浏览器模型列表查询共用这一层。
-- `fetchJson(url, init?, timeoutMs?)` — 请求并解析 JSON，使用 `cache: "no-store"`，支持可选超时。请求或 JSON 解析失败返回 `network`，非 2xx 返回 `http`。
+- `fetchJson(url, init?, timeoutMs?, onHttpError?)` — 请求并解析 JSON，使用 `cache: "no-store"`，支持可选超时。请求或 JSON 解析失败返回 `network`。非 2xx 响应先交给可选的诊断回调，再返回 `http`。
 - `fetchStream(url, init?, timeoutMs?)` — 返回响应供调用方流式读取。使用 `redirect: "manual"` 禁止跟随重定向，响应体缺失时返回 `network`。
 - 信号合并：外部 `init.signal`（客户端断线）与 `timeoutMs` 用 `AbortSignal.any` 合并，任一触发即取消；仅其一/都缺省时直接透传/省略（`fetchJson` 同规则）
 
@@ -58,6 +58,10 @@ proxy.ts                根中间件（intl 协商 + 会话刷新 + 路由守卫
 - `runWeatherBackfill(days)` — 历史回填：只写 `weather_daily`（temperature 取高低温均值）、按城市时区窗口过滤、不做窗口清理
 - `runWeatherJob` 运行两条流程。`writeCell` 写入实时天气，缺少当天预报时用实时数据生成当日快照。两条流程都通过 `writeDailyRow` 写入每日快照。
 - 类型：`RunSummary`、`RunStatus`（success/partial/failed）、`CellError`
+
+### `providers/request.ts` — 上游请求诊断
+
+OpenWeather 和 WeatherAPI 共用 `fetchProviderJson`，每个请求最多等待 15 秒。失败时记录数据源、城市、接口路径、回填日期和错误分类。HTTP 错误还记录状态码及响应中可识别的数字错误码。日志只保留这些字段，适配器仍返回 `AdapterErrorCode`。
 
 ### `daily.ts` — 城市时区日期工具（纯函数）
 - `toLocalDateKey(iso, timeZone)` — UTC ISO → 指定时区本地 `YYYY-MM-DD`（`Intl.formatToParts` 实现，跨环境稳定）
