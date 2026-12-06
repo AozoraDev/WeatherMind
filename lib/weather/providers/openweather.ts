@@ -8,7 +8,7 @@ import type {
 } from "@/lib/schemas/weather"
 import { normalizedWeatherSchema } from "@/lib/schemas/weather"
 import { daysAgoLocalDateKey } from "@/lib/weather/daily"
-import { fetchJson } from "@/lib/weather/http"
+import { fetchJson } from "@/lib/transport/http"
 import { mapOwmCode } from "@/lib/weather/mapping"
 
 import type {

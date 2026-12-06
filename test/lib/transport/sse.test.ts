@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest"
 
 import {
-  extractDataPayloads,
+  extractDataPayload,
   isDonePayload,
   splitSseEvents,
-} from "./sse"
+} from "@/lib/transport/sse"
 
 // SSE 帧解析纯函数：按 \n\n 切块、剥 data: 壳、判 [DONE]。
 // provider（上游 OpenAI 流）与前端 hook（本项目 SSE 包）共用，行为必须稳定
@@ -59,24 +59,26 @@ describe("splitSseEvents", () => {
   })
 })
 
-describe("extractDataPayloads", () => {
-  it("剥 data: 前缀并 trim", () => {
-    expect(extractDataPayloads('data: {"a":1}')).toEqual(['{"a":1}'])
-    expect(extractDataPayloads("data:   hello  ")).toEqual(["hello"])
+describe("extractDataPayload", () => {
+  it("去掉 data: 和冒号后一个空格，保留其余空白", () => {
+    expect(extractDataPayload('data: {"a":1}')).toBe('{"a":1}')
+    expect(extractDataPayload("data:   hello  ")).toBe("  hello  ")
+    expect(extractDataPayload("data:hello")).toBe("hello")
   })
 
-  it("一个事件块内多行 data 全部取出（SSE 多行消息）", () => {
+  it("按换行符合并同一事件的多行 data", () => {
     const block = 'data: {"a":\ndata: 1}'
-    expect(extractDataPayloads(block)).toEqual(['{"a":', "1}"])
+    expect(extractDataPayload(block)).toBe('{"a":\n1}')
   })
 
   it("注释行（: 开头）忽略", () => {
     const block = ': keep-alive\ndata: {"a":1}'
-    expect(extractDataPayloads(block)).toEqual(['{"a":1}'])
+    expect(extractDataPayload(block)).toBe('{"a":1}')
   })
 
-  it("无 data 行 → 空数组", () => {
-    expect(extractDataPayloads("event: message")).toEqual([])
+  it("区分无数据事件和包含空字符串的数据事件", () => {
+    expect(extractDataPayload("event: message")).toBeNull()
+    expect(extractDataPayload("data:")).toBe("")
   })
 })
 

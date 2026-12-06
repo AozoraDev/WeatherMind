@@ -3,10 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
 import type { ModelConfig } from "@/lib/model-config"
-import {
-  useSseStream,
-  type UseSseStreamOptions,
-} from "./use-sse-stream"
+import { useSseStream, type UseSseStreamOptions } from "@/hooks/use-sse-stream"
 
 // 传输层 hook 的组件级回归测试：重点验证「流正常关闭但没收到终态事件」时状态归 error，
 // 不再永久卡在 streaming（问题 1）。fetch 用 ReadableStream 桩模拟 SSE 响应
@@ -22,10 +19,11 @@ const MODEL: ModelConfig = {
   models: ["gpt"],
 }
 
-function sseResponse(body: string): Response {
+function sseResponse(...chunks: string[]): Response {
+  const encoder = new TextEncoder()
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      if (body) controller.enqueue(new TextEncoder().encode(body))
+      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk))
       controller.close()
     },
   })
@@ -37,10 +35,11 @@ function sseResponse(body: string): Response {
 }
 
 function makeOpts(
-  onError?: (code: TestError) => void
+  onError?: (code: TestError) => void,
+  url = "/api/test"
 ): UseSseStreamOptions<TestArgs, TestError, TestEvent> {
   return {
-    url: "/api/test",
+    url,
     model: MODEL,
     buildBody: (params) => ({ prompt: params.prompt }),
     onTransportError: "network",
@@ -65,7 +64,9 @@ function renderHost(opts: UseSseStreamOptions<TestArgs, TestError, TestEvent>) {
     return (
       <div>
         <output>{api.current.status}</output>
-        <button onClick={() => api.current.start({ prompt: "hi" })}>start</button>
+        <button onClick={() => api.current.start({ prompt: "hi" })}>
+          start
+        </button>
       </div>
     )
   }
@@ -83,7 +84,7 @@ describe("useSseStream", () => {
   it("流正常关闭但无终态事件 → 状态归 error（不永久卡 streaming）", async () => {
     const user = userEvent.setup()
     const onError = vi.fn()
-    mockFetch.mockResolvedValue(sseResponse("")) // 空流：read 立即 done，无 done/error 帧
+    mockFetch.mockResolvedValue(sseResponse()) // 空流：read 立即 done，无 done/error 帧
     vi.stubGlobal("fetch", mockFetch)
     const api = renderHost(makeOpts(onError))
     await user.click(screen.getByRole("button", { name: "start" }))
@@ -103,4 +104,25 @@ describe("useSseStream", () => {
     expect(api.current.status).toBe("done")
     expect(api.current.errorCode).toBeNull()
   })
+
+  it.each(["chat", "forecast"])(
+    "%s 接口可以读取跨分块的多行 SSE 终态",
+    async (agent) => {
+      const user = userEvent.setup()
+      const onError = vi.fn()
+      mockFetch.mockResolvedValue(
+        sseResponse("data: {\r", '\ndata: "type":"do', 'ne"}\r\n\r', "\n")
+      )
+      vi.stubGlobal("fetch", mockFetch)
+      const url = `/api/ai-agent/${agent}`
+      const api = renderHost(makeOpts(onError, url))
+
+      await user.click(screen.getByRole("button", { name: "start" }))
+
+      await screen.findByText("done")
+      expect(api.current.errorCode).toBeNull()
+      expect(onError).not.toHaveBeenCalled()
+      expect(mockFetch).toHaveBeenCalledWith(url, expect.anything())
+    }
+  )
 })

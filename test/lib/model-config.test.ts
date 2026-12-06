@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { fetchJson } from "@/lib/weather/http"
+import { fetchJson } from "@/lib/transport/http"
 
 import {
   buildModelsUrl,
@@ -11,10 +11,10 @@ import {
   saveModelConfig,
   subscribeModelConfig,
   ModelConfigError,
-} from "./model-config"
+} from "@/lib/model-config"
 
 // mock 统一 fetch 封装，逐分支验证 loadModels 的转发与错误归并
-vi.mock("@/lib/weather/http", () => ({ fetchJson: vi.fn() }))
+vi.mock("@/lib/transport/http", () => ({ fetchJson: vi.fn() }))
 
 const EMAIL = "User@Example.com"
 const CONFIG = {

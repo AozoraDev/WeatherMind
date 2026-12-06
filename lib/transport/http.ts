@@ -1,5 +1,4 @@
-// 统一网络封装：全项目天气请求只走这一个入口（满足 rules/fetch-usage.md 单封装约定）。
-// 只负责「请求 + 取 JSON + 错误兜底」，schema 校验交给各适配器（见 providers/*）
+// 天气源和模型请求共用的网络封装，负责请求、读取响应与错误兜底，数据校验由调用方负责。
 
 export type HttpErrorCode = "network" | "http"
 
@@ -32,7 +31,7 @@ export async function fetchJson(
   try {
     const res = await fetch(url, {
       ...init,
-      // 天气数据要最新，禁用 Next 上游缓存，避免返回旧值
+      // 请求天气数据和模型列表时都直接读取上游，避免返回旧值。
       cache: "no-store",
       headers: { accept: "application/json", ...init?.headers },
       signal: combineSignal(init?.signal, timeoutMs),

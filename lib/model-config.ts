@@ -1,7 +1,7 @@
 import { z } from "zod"
 
 import { modelConfigSchema, modelsResponseSchema } from "@/lib/schemas/ai"
-import { fetchJson } from "@/lib/weather/http"
+import { fetchJson } from "@/lib/transport/http"
 
 // AI 模型配置：按邮箱隔离存 localStorage，退出登录由客户端清除（见 logout-button）。
 // 所有读写带 SSR 守卫——预渲染时 window 未定义，静默降级为「未配置」。

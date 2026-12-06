@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { fetchJson, fetchStream } from "./http"
+import { fetchJson, fetchStream } from "@/lib/transport/http"
 
 // 统一网络封装：fetchJson（取 JSON）与 fetchStream（不读 body 的流式）。
 // 桩全局 fetch 覆盖三类分支：2xx、非 2xx、网络异常（抛错/无 body）

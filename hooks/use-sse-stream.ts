@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import type { ModelConfig } from "@/lib/model-config"
-import { extractDataPayloads, splitSseEvents } from "@/lib/weather/sse"
+import { extractDataPayload, splitSseEvents } from "@/lib/transport/sse"
 
 // 前端消费 /api/ai-agent/* SSE 流的通用传输层：POST 发起、getReader 逐块读、
 // 复用后端同款 splitSseEvents 解析，逐事件回调 onEvent（具体 hook 更新各自内容 state）。
@@ -151,7 +151,7 @@ export function useSseStream<TArgs, TError extends string, TEvent>(
             return
           }
 
-          // 逐块读 SSE：splitSseEvents 切完整帧，extractDataPayloads 剥 data: 壳
+          // 逐块读 SSE，完整事件的多行数据先合并，再解析 JSON。
           const reader = res.body.getReader()
           const decoder = new TextDecoder()
           let buffer = ""
@@ -163,17 +163,17 @@ export function useSseStream<TArgs, TError extends string, TEvent>(
               const { blocks, rest } = splitSseEvents(buffer)
               buffer = rest
               for (const block of blocks) {
-                for (const payload of extractDataPayloads(block)) {
-                  let ev: TEvent
-                  try {
-                    ev = JSON.parse(payload) as TEvent
-                  } catch {
-                    // 本项目服务端帧恒为合法 JSON，解析失败视为流损坏
-                    fail(current.onParseError)
-                    return
-                  }
-                  current.onEvent(ev, ctx)
+                const payload = extractDataPayload(block)
+                if (payload === null) continue
+                let ev: TEvent
+                try {
+                  ev = JSON.parse(payload) as TEvent
+                } catch {
+                  // 本项目服务端帧恒为合法 JSON，解析失败视为流损坏
+                  fail(current.onParseError)
+                  return
                 }
+                current.onEvent(ev, ctx)
               }
             }
           } catch {

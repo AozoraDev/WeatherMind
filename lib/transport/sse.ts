@@ -1,5 +1,5 @@
-// SSE 帧解析纯函数：provider（解析上游 OpenAI 流）与前端 hook（解析本项目 SSE 包）共用。
-// 只做「按 \n\n 切块 + 剥 data: 壳 + 判 [DONE]」，不涉 JSON.parse（解析交给调用方按各自 schema 兜底）。
+// SSE 帧解析纯函数，由上游模型流和消费应用 SSE 的前端 Hook 共用。
+// 切分完整事件、合并同一事件的 data 行并识别 [DONE]，由调用方解析数据。
 // 纯函数、无副作用，便于单测与 stryker 定向变异。
 
 // 把字节缓冲按 \n\n 拆成完整事件块；末尾未以 \n\n 收尾的部分原样返回，由调用方保留继续累积。
@@ -14,18 +14,15 @@ export function splitSseEvents(buffer: string): { blocks: string[]; rest: string
   return { blocks, rest }
 }
 
-// 取事件块内所有 `data:` 行的 payload：剥掉 "data:" 前缀并 trim。
-// 支持一个事件块内多行 data（SSE 规范：多行 data 拼成一条消息，中间以 \n 连接）
-export function extractDataPayloads(block: string): string[] {
-  const payloads: string[] = []
+// 一个事件只产生一条消息。多行数据之间保留换行，仅去掉冒号后的一个可选空格。
+export function extractDataPayload(block: string): string | null {
+  const lines: string[] = []
   for (const line of block.split("\n")) {
-    if (line.startsWith("data:")) {
-      payloads.push(line.slice("data:".length).trim())
-    } else if (line.startsWith(":")) {
-      // 注释行（以 : 开头）忽略
-    }
+    if (!line.startsWith("data:")) continue
+    const value = line.slice("data:".length)
+    lines.push(value.startsWith(" ") ? value.slice(1) : value)
   }
-  return payloads
+  return lines.length === 0 ? null : lines.join("\n")
 }
 
 // 判断 payload 是否为流结束哨兵（OpenAI 兼容接口用 data: [DONE] 收尾）

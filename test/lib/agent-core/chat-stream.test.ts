@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { fetchStream } from "@/lib/weather/http"
+import { fetchStream } from "@/lib/transport/http"
 
-import { chatCompletionStream, type ChatStreamEvent } from "./chat-stream"
-import { resolveHostAll } from "./dns"
+import {
+  chatCompletionStream,
+  type ChatStreamEvent,
+} from "@/lib/agent-core/chat-stream"
+import { resolveHostAll } from "@/lib/agent-core/dns"
 
-vi.mock("@/lib/weather/http", () => ({ fetchStream: vi.fn() }))
-vi.mock("./dns", () => ({ resolveHostAll: vi.fn() }))
+vi.mock("@/lib/transport/http", () => ({ fetchStream: vi.fn() }))
+vi.mock("@/lib/agent-core/dns", () => ({ resolveHostAll: vi.fn() }))
 
 const mockedFetchStream = vi.mocked(fetchStream)
 const mockedResolve = vi.mocked(resolveHostAll)
@@ -162,6 +165,30 @@ describe("chatCompletionStream", () => {
         { type: "delta", text: "A" },
         { type: "delta", text: "B" },
         { type: "done", content: "AB", toolCalls: [], usage: null },
+      ])
+    }
+  })
+
+  it("SSE 流：跨分块合并同一事件的多行 data，再处理 [DONE]", async () => {
+    mockedResolve.mockResolvedValue([{ address: "1.2.3.4", family: 4 }])
+    mockedFetchStream.mockResolvedValue({
+      ok: true,
+      response: sseResponse([
+        'data: {\r',
+        '\ndata: "choices":[{"delta":{"content":"预',
+        '报"}}]}\r\n\r',
+        '\ndata: [DO',
+        'NE]\r\n\r\n',
+      ]),
+    })
+
+    const result = await chatCompletionStream(CHAT_PARAMS)
+
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(await collectEvents(result)).toEqual([
+        { type: "delta", text: "预报" },
+        { type: "done", content: "预报", toolCalls: [], usage: null },
       ])
     }
   })

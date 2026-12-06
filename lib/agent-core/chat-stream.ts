@@ -3,12 +3,12 @@ import {
   chatUsageSchema,
   type ChatUsage,
 } from "@/lib/schemas/agent-core"
-import { fetchStream } from "@/lib/weather/http"
+import { fetchStream } from "@/lib/transport/http"
 import {
-  extractDataPayloads,
+  extractDataPayload,
   isDonePayload,
   splitSseEvents,
-} from "@/lib/weather/sse"
+} from "@/lib/transport/sse"
 import {
   assertPublicBaseUrl,
   buildChatRequestBody,
@@ -86,56 +86,56 @@ async function* readSseChatStream(res: Response): AsyncGenerator<ChatStreamEvent
       const { blocks, rest } = splitSseEvents(buffer)
       buffer = rest
       for (const block of blocks) {
-        for (const payload of extractDataPayloads(block)) {
-          if (isDonePayload(payload)) continue // [DONE] 哨兵：以 reader done 为真正的流结束
-          let frame: unknown
-          try {
-            frame = JSON.parse(payload)
-          } catch {
-            continue // 坏帧静默跳过
-          }
-          const f = frame as {
-            choices?: {
-              delta?: { content?: unknown; tool_calls?: unknown[] }
-            }[]
-            usage?: unknown
-          }
-          // 部分代理在流中（含末帧）回传 usage；safeParse 兜底字段漂移
-          if (f.usage) {
-            const u = chatUsageSchema.safeParse(f.usage)
-            if (u.success) usage = u.data
-          }
-          const delta = f.choices?.[0]?.delta
-          if (!delta) continue
-          if (typeof delta.content === "string" && delta.content) {
-            contentParts.push(delta.content)
-            yield { type: "delta", text: delta.content }
-          }
-          if (Array.isArray(delta.tool_calls)) {
-            for (const raw of delta.tool_calls) {
-              const tc = raw as {
-                index?: number
-                id?: string
-                function?: { name?: string; arguments?: string }
-              }
-              const idx = tc.index ?? 0
-              const cur =
-                toolCallsByIndex.get(idx) ?? { id: "", name: "", arguments: "" }
-              // OpenAI 惯例：id/name 只在首帧出现、arguments 跨帧追加；但部分兼容端点
-              // 每帧重复完整 id/name，若按追加会拼出重复。故 id/name 首现赋值、arguments 追加
-              if (typeof tc.id === "string" && tc.id && !cur.id) cur.id = tc.id
-              if (tc.function?.name && !cur.name)
-                cur.name = tc.function.name
-              if (tc.function?.arguments)
-                cur.arguments += tc.function.arguments
-              toolCallsByIndex.set(idx, cur)
-              yield {
-                type: "tool",
-                index: idx,
-                id: cur.id,
-                name: cur.name,
-                argumentsDelta: tc.function?.arguments ?? "",
-              }
+        const payload = extractDataPayload(block)
+        // 跳过注释和 [DONE]，仍以读取结束为流终态。
+        if (payload === null || isDonePayload(payload)) continue
+        let frame: unknown
+        try {
+          frame = JSON.parse(payload)
+        } catch {
+          continue // 坏帧静默跳过
+        }
+        const f = frame as {
+          choices?: {
+            delta?: { content?: unknown; tool_calls?: unknown[] }
+          }[]
+          usage?: unknown
+        }
+        // 部分代理在流中（含末帧）回传 usage；safeParse 兜底字段漂移
+        if (f.usage) {
+          const u = chatUsageSchema.safeParse(f.usage)
+          if (u.success) usage = u.data
+        }
+        const delta = f.choices?.[0]?.delta
+        if (!delta) continue
+        if (typeof delta.content === "string" && delta.content) {
+          contentParts.push(delta.content)
+          yield { type: "delta", text: delta.content }
+        }
+        if (Array.isArray(delta.tool_calls)) {
+          for (const raw of delta.tool_calls) {
+            const tc = raw as {
+              index?: number
+              id?: string
+              function?: { name?: string; arguments?: string }
+            }
+            const idx = tc.index ?? 0
+            const cur =
+              toolCallsByIndex.get(idx) ?? { id: "", name: "", arguments: "" }
+            // OpenAI 惯例：id/name 只在首帧出现、arguments 跨帧追加；但部分兼容端点
+            // 每帧重复完整 id/name，若按追加会拼出重复。故 id/name 首现赋值、arguments 追加
+            if (typeof tc.id === "string" && tc.id && !cur.id) cur.id = tc.id
+            if (tc.function?.name && !cur.name)
+              cur.name = tc.function.name
+            if (tc.function?.arguments)
+              cur.arguments += tc.function.arguments
+            toolCallsByIndex.set(idx, cur)
+            yield {
+              type: "tool",
+              index: idx,
+              id: cur.id,
+              name: cur.name,
+              argumentsDelta: tc.function?.arguments ?? "",
             }
           }
         }

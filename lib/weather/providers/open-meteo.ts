@@ -8,7 +8,7 @@ import type {
 } from "@/lib/schemas/weather"
 import { normalizedWeatherSchema } from "@/lib/schemas/weather"
 import { aggregateDailyForecast, recentWindow } from "@/lib/weather/daily"
-import { fetchJson } from "@/lib/weather/http"
+import { fetchJson } from "@/lib/transport/http"
 import { mapWmoCode } from "@/lib/weather/mapping"
 
 import type { AdapterResult, HistoryResult, ProviderAdapter } from "./index"
