@@ -101,8 +101,8 @@ pnpm test:coverage     # with coverage (lib/ + supabase/ counted)
 pnpm test:stryker      # Stryker mutation testing
 ```
 
-- Coverage targets `lib/**` and `supabase/**`; Codecov enforces a `target:auto` + `threshold:1%` gate.
-- Stryker runs on PRs against changed files that have tests (see `stryker.yml`).
+- Codecov requires at least 80% coverage for the project and for changed lines, with zero tolerance. The project check covers `lib/` and `supabase/`.
+- Stryker requires a mutation score of at least 80%. On PRs it checks changed source files on the whitelist that have a corresponding test.
 
 ## 🔧 Common Commands
 

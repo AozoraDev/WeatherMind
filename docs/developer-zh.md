@@ -539,8 +539,9 @@ proxy.ts                根中间件（intl 协商 + 会话刷新 + 路由守卫
 Next.js 16.5 默认提供 `next/root-params`。`skipProxyUrlNormalize` 保留代理收到的原始 URL，避免绑定 `127.0.0.1` 时默认语言重写被当作跨站请求。
 ### `vitest.config.ts` — 搜索 `test/` 下的测试，配置 jsdom 和 `@` 别名。v8 统计 `lib/`、`supabase/` 与 `api/ai-agent/shared/route-helpers.ts` 的覆盖率。
 ### `test/vitest.setup.ts` — 引入 jest-dom matcher
-### `stryker.config.json` — 源码变异白名单，覆盖天气、Agent、Supabase 和 Agent API 共用路由工具。门槛为 80%。
-### `.github/workflows/ci.yml` — push/PR 到 main：typecheck → lint → build；另 job 跑覆盖率上传 Codecov（OIDC）
+### `stryker.config.json` — 源码变异白名单，覆盖天气、Agent、Supabase 和 Agent API 共用路由工具。`high`、`low` 和 `break` 均为 80%。
+### `codecov.yml` — 项目覆盖率和改动行覆盖率均至少为 80%，容差为 0%。项目检查统计 `lib/` 和 `supabase/`。
+### `.github/workflows/ci.yml` — push/PR 到 main 时运行类型检查、Lint 和构建，覆盖率由独立任务上传 Codecov（OIDC）。
 ### `.github/workflows/stryker.yml` — 只对同时命中白名单并在 `test/` 下有对应测试的 PR 变更源文件运行定向变异。
 ### `.github/workflows/weather-cron.yml` — 每日 15:00 UTC 直跑 `scripts/weather-cron.ts`
 

@@ -101,8 +101,8 @@ pnpm test:coverage     # 覆盖率（统计 lib/ + supabase/）
 pnpm test:stryker      # Stryker 变异测试
 ```
 
-- 覆盖率只统计 `lib/**` 与 `supabase/**`；Codecov 门禁 `target:auto` + `threshold:1%`。
-- Stryker 在 PR 上对「有测试的」变更文件定向变异（见 `stryker.yml`）。
+- Codecov 的项目覆盖率和改动行覆盖率均至少为 80%，容差为 0%。项目检查统计 `lib/` 和 `supabase/`。
+- Stryker 变异得分至少为 80%。PR 只检查白名单内有对应测试的变更源文件。
 
 ## 🔧 常用命令
 

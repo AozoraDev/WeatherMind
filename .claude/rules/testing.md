@@ -5,11 +5,11 @@
 - **不测**：纯展示组件、shadcn 模板、内部可信数据、一行 if、一次性代码
 - 覆盖关键分支与边界，不追 100%
 
-## 覆盖率（Codecov，回归门禁非目标）
+## 覆盖率（Codecov）
 `pnpm test:coverage`，config 见 `codecov.yml`
 - 统计 `lib/**`、`supabase/**` 与 `api/ai-agent/shared/route-helpers.ts`（见 `vitest.config.ts`）
 - CI 跑 test:coverage 后 codecov-action@v5 上传，OIDC 免 token
-- 门禁 `target:auto`+`threshold:1%`：PR 不得低于基准 1% 以上，否则失败
+- 项目覆盖率和改动行覆盖率均至少为 80%，容差为 0%。
 - 覆盖率 ≠ 有效性，看变异
 
 ## 变异测试（Stryker）
@@ -18,4 +18,4 @@
 - 只变异「有测试」的源文件（mutate 含 `supabase/auth/errors.ts`），无测试的不变异
 - PR 定向变异变更文件中「有测试」的（`test/` 下对应路径存在同名 `.test.ts` 或 `.test.tsx` 才纳入），结果看 Actions 日志（stryker.yml）
 - 新增源文件测试后，把源文件加进 mutate 白名单，否则本地全量不变异它
-- **break 80%**：低于则 CI 失败。Survived=没断言兜住，补断言或拆用例，**别删断言降标准**
+- `high`、`low` 和 `break` 均为 80%，变异得分低于 80% 时 CI 失败。变异存活时补关键断言或拆分用例。

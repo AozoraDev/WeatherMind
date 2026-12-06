@@ -289,9 +289,9 @@ flowchart LR
 
 - `scripts/weather-cron.ts` — daily ingestion entry: run pipeline + clear predictions + backfill truth; exits non-zero when everything failed
 - `.github/workflows/weather-cron.yml` — daily 15:00 UTC (JST midnight), injects secrets, runs collection
-- `.github/workflows/ci.yml` — typecheck / lint / build + coverage tests reported to Codecov
+- `.github/workflows/ci.yml` runs type checks, lint, and build, and uploads coverage to Codecov. Project and changed-line coverage must each reach 80%.
 - `test/` — Vitest tests mirror source paths. For example, `test/lib/transport/http.test.ts` covers `lib/transport/http.ts`.
-- `.github/workflows/stryker.yml` — PR mutation tests target changed files on the whitelist with a mirrored test, including the shared Agent API route helper.
+- `.github/workflows/stryker.yml` runs PR mutation tests on changed files on the whitelist with a corresponding test, including the shared Agent API route helper. The mutation score must reach 80%.
 
 ### Database (`supabase/migrations/`, run in order)
 

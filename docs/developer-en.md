@@ -539,8 +539,9 @@ Runs `intlMiddleware` to resolve the locale, then calls `updateSession` on the s
 Next.js 16.5 provides `next/root-params` by default. `skipProxyUrlNormalize` preserves the original URL so the default-locale rewrite stays internal when the server binds to `127.0.0.1`.
 ### `vitest.config.ts` — discovers tests under `test/` and configures jsdom and the `@` alias. V8 measures coverage for `lib/`, `supabase/`, and `api/ai-agent/shared/route-helpers.ts`.
 ### `test/vitest.setup.ts` — imports jest-dom matchers
-### `stryker.config.json` — mutation whitelist for weather, agents, Supabase, and the shared Agent API route helper. The threshold is 80%.
-### `.github/workflows/ci.yml` — push/PR to main: typecheck → lint → build; separate job runs tests with coverage and uploads to Codecov (OIDC)
+### `stryker.config.json` — mutation whitelist for weather, agents, Supabase, and the shared Agent API route helper. `high`, `low`, and `break` are all 80%.
+### `codecov.yml` — at least 80% project and changed-line coverage, with zero tolerance. The project check covers `lib/` and `supabase/`.
+### `.github/workflows/ci.yml` — runs type checking, lint, and build for pushes and PRs to main. A separate job uploads coverage to Codecov via OIDC.
 ### `.github/workflows/stryker.yml` — scopes PR mutation testing to changed source files on the whitelist with a mirrored suite under `test/`.
 ### `.github/workflows/weather-cron.yml` — daily 15:00 UTC run of `scripts/weather-cron.ts`
 

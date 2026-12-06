@@ -22,13 +22,13 @@ description: 写测试前必调——Vitest 单测/组件/集成。范围见 rul
 - mock 用 `vi.mock()`+`vi.fn()`；内部可信不测；提交前跑 `pnpm test`
 
 ## 覆盖率（Codecov）
-回归门禁不刷数字：`pnpm test:coverage` 看 `text`+`./coverage/lcov.info`
-统计 `lib/**`、`supabase/**` 与 `api/ai-agent/shared/route-helpers.ts`。CI 使用 codecov-action@v5 和 OIDC，门禁为 `target:auto` 与 `threshold:1%`。
+`pnpm test:coverage` 在终端输出覆盖率，并写入 `./coverage/lcov.info`。
+统计 `lib/**`、`supabase/**` 与 `api/ai-agent/shared/route-helpers.ts`。CI 使用 codecov-action@v5 和 OIDC 上传结果。项目覆盖率和改动行覆盖率均至少为 80%，容差为 0%。
 改 lib 逻辑提交前本地跑，确保新行有断言；覆盖率≠有效性
 
 ## 变异（Stryker）
 - **只在用户主动要求时跑**（明说「跑 Stryker」/`test:stryker`），不做每次需求/改码的默认步骤
 - `pnpm test:stryker`；config 见 `stryker.config.json`（白名单：只变异「有测试」的源文件）
 - 定向：`pnpm test:stryker --mutate "lib/weather/pipeline.ts"`
-- **break 80%** 低于即失败；CI PR 定向变异「有测试」的变更文件，结果看 Actions 日志（stryker.yml）
+- `high`、`low` 和 `break` 均为 80%。CI 对有对应测试的白名单内 PR 变更源文件运行变异测试，得分低于 80% 即失败。
 - Survived＝没断言兜住，补断言/拆用例，**别删断言降标准**

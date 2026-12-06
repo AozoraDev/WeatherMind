@@ -289,9 +289,9 @@ flowchart LR
 
 - `scripts/weather-cron.ts` — Actions 每日采集入口：跑管道 + 清空预测 + 回填真值，全败退出非零标红
 - `.github/workflows/weather-cron.yml` — 每日 15:00 UTC（JST 0 点）注入 secrets 跑采集
-- `.github/workflows/ci.yml` — typecheck / lint / build + 覆盖率测试上报 Codecov
+- `.github/workflows/ci.yml` 运行类型检查、Lint 和构建，并将覆盖率上报 Codecov。项目覆盖率和改动行覆盖率均至少为 80%。
 - `test/` — Vitest 测试按源码目录组织，例如 `test/lib/transport/http.test.ts` 对应 `lib/transport/http.ts`。
-- `.github/workflows/stryker.yml` — PR 定向变异只检查白名单内有对应测试的变更源文件，包括 Agent API 共用路由工具。
+- `.github/workflows/stryker.yml` 对白名单内有对应测试的 PR 变更源文件运行变异测试，包括 Agent API 共用路由工具。变异得分至少为 80%。
 
 ### 数据库（`supabase/migrations/`，按序执行）
 

@@ -38,7 +38,7 @@ WeatherMind 使用 Next.js App Router、React 19、TypeScript strict、Tailwind 
 
 - 使用 Vitest。测试在根目录 `test/` 镜像源码路径，例如 `test/lib/transport/http.test.ts` 对应 `lib/transport/http.ts`。共享夹具和初始化文件也放在 `test/`，测试环境和入口由 `vitest.config.ts` 管理。
 - 覆盖复杂纯函数、Zod 边界、请求失败与兜底，以及关键链路。组件测试用 Testing Library 验证用户行为，优先 `getByRole`，等待元素时用 `findBy*`。集成测试按需挂载 `QueryClientProvider`，使用 `vi.mock` 和 `vi.fn` 模拟边界，在 `beforeEach` 清理 mock 调用记录。
-- 提交前运行 `pnpm test`，按改动运行 `pnpm lint` 和 `pnpm typecheck`。修改 `lib/` 业务逻辑时运行 `pnpm test:coverage`。覆盖率统计 `lib/`、`supabase/` 与 `api/ai-agent/shared/route-helpers.ts`，Codecov 按 `codecov.yml` 的 `target: auto` 和 `threshold: 1%` 检查回归。
+- 提交前运行 `pnpm test`，按改动运行 `pnpm lint` 和 `pnpm typecheck`。修改 `lib/` 业务逻辑时运行 `pnpm test:coverage`。覆盖率统计 `lib/`、`supabase/` 与 `api/ai-agent/shared/route-helpers.ts`。Codecov 的项目覆盖率和改动行覆盖率均至少为 80%，容差为 0%。
 - 本地 Stryker 仅在用户明确要求时运行。为源码新增测试时更新 `stryker.config.json` 的 `mutate` 白名单。PR 流程仅检查白名单内、发生变更且在 `test/` 下有对应测试的源码，门槛为 80%。变异存活时补关键断言或拆分用例。
 
 ## 开发文档同步
