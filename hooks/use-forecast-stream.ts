@@ -2,9 +2,11 @@
 
 import { useCallback, useRef, useState } from "react"
 
-import type { ForecastAgentPhase } from "@/lib/forecast-agent/stream/stream"
-import type { ForecastAgentStreamEvent } from "@/lib/forecast-agent/stream/stream"
 import type { ForecastAgentErrorCode } from "@/lib/forecast-agent/common/errors"
+import type {
+  ForecastAgentPhase,
+  ForecastAgentStreamEvent,
+} from "@/lib/forecast-agent/common/forecast-events"
 import type { ForecastDbRow } from "@/lib/schemas/forecast-agent"
 import type { ModelConfig } from "@/lib/model-config"
 import { useSseStream } from "@/hooks/use-sse-stream"

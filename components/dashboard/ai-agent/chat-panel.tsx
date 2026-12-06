@@ -9,6 +9,7 @@ import { ButtonGreen } from "@/components/ui-preset/button"
 import { Textarea } from "@/components/ui/textarea"
 import { useRouter } from "@/i18n/navigation"
 import { useChatStream, type ChatStreamErrorCode } from "@/hooks/use-chat-stream"
+import { shouldSendChatOnEnter } from "@/lib/ai-agent/common/chat-keyboard"
 import type { ConversationMessage } from "@/lib/schemas/ai-agent"
 import type { ModelConfig } from "@/lib/model-config"
 
@@ -95,11 +96,10 @@ export function ChatPanel({
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // Enter 发送，Shift+Enter 换行
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault()
-      handleSend()
-    }
+    // 输入法确认选字和 Shift+Enter 保留原生处理。
+    if (!shouldSendChatOnEnter(e.nativeEvent)) return
+    e.preventDefault()
+    handleSend()
   }
 
   return (

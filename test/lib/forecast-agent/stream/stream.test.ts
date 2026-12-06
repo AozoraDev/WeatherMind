@@ -1,20 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import { computeWeights } from "../engine/weights"
+import { computeWeights } from "@/lib/forecast-agent/engine/weights"
 import {
   runSupervisedStream,
   type AgentId,
   type AgentTraceStep,
   type OrchestratorStreamEvent,
 } from "@/lib/agent-core/orchestrator"
-import {
-  runForecastAgentStream,
-  type ForecastAgentStreamEvent,
-} from "./stream"
+import type { ForecastAgentStreamEvent } from "@/lib/forecast-agent/common/forecast-events"
+import { runForecastAgentStream } from "@/lib/forecast-agent/stream/stream"
 import { CITY, CURRENT_TWO, DAILY_TWO, MODEL, PARAMS, fakeSupabase } from "../common/test-utils"
 
 vi.mock("@/lib/agent-core/orchestrator", () => ({ runSupervisedStream: vi.fn() }))
-vi.mock("../engine/weights", () => ({ computeWeights: vi.fn() }))
+vi.mock("@/lib/forecast-agent/engine/weights", () => ({
+  computeWeights: vi.fn(),
+}))
 
 const mockedSupervised = vi.mocked(runSupervisedStream)
 const mockedWeights = vi.mocked(computeWeights)

@@ -27,7 +27,7 @@ export const conversationMessagesSchema = z.array(conversationMessageSchema)
 export type ConversationMessage = z.infer<typeof conversationMessageSchema>
 
 // chat 请求体：只带新的一条用户消息与当前界面语言，服务端以库内 messages 为权威历史
-// （见 app/api/ai-agent/chat/route.ts，避免客户端历史与服务端漂移；locale 用于组织系统提示词，
+// （见 api/ai-agent/chat/handler.ts，避免客户端历史与服务端漂移；locale 用于组织系统提示词，
 // /api 不走 next-intl 中间件，服务端取不到语言，只能由客户端显式传入）
 export const chatRequestBodySchema = z.object({
   conversationId: z.uuid("invalidInput"),

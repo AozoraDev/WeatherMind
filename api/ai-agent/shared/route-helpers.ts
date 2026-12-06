@@ -2,8 +2,8 @@ import type { User } from "@supabase/supabase-js"
 
 import { createClient } from "@/supabase/server"
 
-// /api/ai-agent/* 流式路由共用工具：鉴权、JSON body 解析、SSE 响应构造。
-// /api 不走 supabase/proxy.ts 中间件（见 CLAUDE.md），各路由自行 createClient + getUser，
+// 聊天和预报流式接口共用的鉴权、JSON 请求体解析与 SSE 响应构造。
+// /api 不走 supabase/proxy.ts 的会话中间件，各路由通过 createClient + getUser 自行鉴权，
 // 这里把三段样板收敛成公共 helper，口径统一（401/400 文案、SSE 头、断流兜底）。
 
 export const SSE_RESPONSE_HEADERS: Record<string, string> = {

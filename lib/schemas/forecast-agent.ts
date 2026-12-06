@@ -1,11 +1,19 @@
 import { z } from "zod"
 
+import { modelConfigSchema } from "@/lib/schemas/ai"
 import type { ConditionCategory, WeatherSource } from "@/lib/schemas/weather"
 
 // ForecastAgent 的信任边界 schema：
 // - PredictionResult / SourceInput / ForecastDbRow 是内部可信数据（仅类型来源）
 // - METRICS 是模板指标 id 常量，AI 文本引用与工具参数校验都用它（单一来源）
 // - 通用 AI wire schema（chatResponseSchema/chatUsageSchema）已挪至 lib/schemas/agent-core.ts
+
+// 校验预报接口的城市标识、界面语言和客户端模型配置。
+export const forecastRequestBodySchema = z.object({
+  cityId: z.string(),
+  locale: z.enum(["zh", "en"]),
+  model: modelConfigSchema,
+})
 
 // —— 指标 id 常量（AI 引用用，一致性闸门校验） ——
 export const METRICS = {

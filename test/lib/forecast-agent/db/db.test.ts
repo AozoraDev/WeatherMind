@@ -10,7 +10,7 @@ import {
   clearPredictions,
   buildSourceInputs,
   RETRY_COOLDOWN_MS,
-} from "./db"
+} from "@/lib/forecast-agent/db/db"
 import { CITY, fakeSupabase } from "../common/test-utils"
 
 describe("readForecast", () => {

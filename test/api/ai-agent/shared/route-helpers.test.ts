@@ -8,7 +8,7 @@ import {
   createSseResponse,
   readJsonBody,
   requireUser,
-} from "./route-helpers"
+} from "@/api/ai-agent/shared/route-helpers"
 
 const USER = { id: "11111111-2222-3333-4444-555555555555", email: "a@b.com" }
 
