@@ -7,7 +7,7 @@ import { isForecastErrorCode } from "@/lib/forecast-agent/common/errors"
 import type { CityRow } from "@/lib/weather/view-types"
 import type { ForecastStreamState } from "@/hooks/use-forecast-stream"
 
-import { ForecastCardShell } from "@/components/ui-preset/forecast-card-shell"
+import { ForecastCardShell } from "./forecast-card-shell"
 import { Markdown } from "@/components/ui-preset/markdown"
 import { ForecastMetricsGrid } from "@/components/dashboard/forecast/forecast-metrics-grid"
 

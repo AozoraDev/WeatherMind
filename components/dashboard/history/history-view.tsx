@@ -8,7 +8,7 @@ import { useMutation } from "@tanstack/react-query"
 import { ButtonBlue } from "@/components/ui-preset/button"
 import { HistoryCharts } from "@/components/dashboard/history/history-charts"
 import { DataTable, DataTableRow } from "@/components/ui-preset/data-table"
-import { SOURCE_COLORS } from "@/components/ui-preset/weather-city-card"
+import { SOURCE_COLORS } from "@/components/dashboard/weather-source-display"
 import { TableCell } from "@/components/ui/table"
 import { useToast } from "@/components/ui-preset/toast"
 import {

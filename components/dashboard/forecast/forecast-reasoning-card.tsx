@@ -12,7 +12,7 @@ import {
   type TimelineGroup,
 } from "@/hooks/use-forecast-stream"
 
-import { ForecastCardShell } from "@/components/ui-preset/forecast-card-shell"
+import { ForecastCardShell } from "./forecast-card-shell"
 
 // AI 推理过程卡片：展示多 agent 时间线（每位 agent 的 ReAct 思考文字 + 工具调用轨迹），流式实时出现。
 // 与 ForecastAgentCard 共用同一流状态：本卡管「各 agent 思考与工具调用过程」，那张卡管 AI 的 Markdown 正文。

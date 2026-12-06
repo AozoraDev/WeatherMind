@@ -45,7 +45,7 @@ import {
 import {
   SOURCE_COLORS,
   WEATHER_SOURCES,
-} from "@/components/ui-preset/weather-city-card"
+} from "@/components/dashboard/weather-source-display"
 import {
   conditionCategorySchema,
   type ConditionCategory,

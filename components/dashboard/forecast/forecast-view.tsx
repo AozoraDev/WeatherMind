@@ -6,10 +6,7 @@ import { useMutation } from "@tanstack/react-query"
 import { useEffect, useRef, type CSSProperties } from "react"
 
 import { ButtonBlue, ButtonGreen } from "@/components/ui-preset/button"
-import {
-  WeatherCityCard,
-  WEATHER_SOURCES,
-} from "@/components/ui-preset/weather-city-card"
+import { WEATHER_SOURCES } from "@/components/dashboard/weather-source-display"
 import { useToast } from "@/components/ui-preset/toast"
 import {
   Select,
@@ -37,6 +34,8 @@ import {
 } from "@/lib/schemas/weather"
 import type { CityRow, CurrentRow, RunRow } from "@/lib/weather/view-types"
 import { useModelConfig } from "@/hooks/use-model-config"
+
+import { WeatherCityCard } from "./weather-city-card"
 
 // 预报页视图：服务端已按 ?city= 解析出唯一城市，这里展示该城三源当前天气卡片 + 手动刷新（仅管理员）+ 最近运行状态；
 // 下拉切换城市即导航到新 ?city= 的预报页，由服务端重取该城数据。

@@ -1,22 +1,12 @@
 import type { WeatherSource } from "@/lib/schemas/weather"
 import type { CityRow, CurrentRow } from "@/lib/weather/view-types"
 
+import {
+  SOURCE_COLORS,
+  WEATHER_SOURCES,
+} from "@/components/dashboard/weather-source-display"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { cn, formatWeatherNumber } from "@/lib/utils"
-
-// 三个数据源在卡片内各自的平台名配色（浅色模式下可读），与历史表格平台列保持同套配色
-export const SOURCE_COLORS: Record<WeatherSource, string> = {
-  "open-meteo": "text-emerald-600",
-  openweather: "text-sky-600",
-  weatherapi: "text-amber-600",
-}
-
-// 卡片内三源的固定排列顺序
-export const WEATHER_SOURCES: WeatherSource[] = [
-  "open-meteo",
-  "openweather",
-  "weatherapi",
-]
 
 type WeatherCityCardProps = {
   city: CityRow
