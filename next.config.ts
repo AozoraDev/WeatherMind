@@ -1,13 +1,11 @@
 import type { NextConfig } from "next"
 import createNextIntlPlugin from "next-intl/plugin"
 
-// 启用 root-params（Next 16.3+ 默认开启，16.2 需显式打开），供 i18n 取当前 locale
 const withNextIntl = createNextIntlPlugin()
 
 const nextConfig: NextConfig = {
-  experimental: {
-    rootParams: true,
-  },
+  // 保留代理的原请求 URL，避免回环地址被归一成 localhost 后将语言重写误当成跨站请求。
+  skipProxyUrlNormalize: true,
 }
 
 export default withNextIntl(nextConfig)
