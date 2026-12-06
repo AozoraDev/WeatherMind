@@ -179,7 +179,7 @@ flowchart LR
 
 ### Weather ingestion pipeline
 
-- `lib/weather/pipeline.ts` — entry: `runWeatherPipeline` (collect) / `runWeatherBackfill` (history backfill); concurrent city×source fetch, persist, prune, write run records, never throws
+- `lib/weather/pipeline.ts` — `runWeatherPipeline` (ingestion) and `runWeatherBackfill` (history backfill) share the city query, concurrent scheduling, and run logging. Ingestion prunes expired snapshots.
 - `lib/weather/providers/index.ts` — `ProviderAdapter` contract + 3-provider registry
 - `lib/weather/providers/open-meteo.ts` — keyless provider adapter (naive local time → UTC)
 - `lib/weather/providers/openweather.ts` — OpenWeatherMap adapter
@@ -254,6 +254,7 @@ flowchart LR
 
 - `components/notlogin/` uses two rows for narrow landing navigation. The header and footer load decorative logos at their display sizes and show the brand names as adjacent text.
 - The log-in, sign-up, and password recovery pages share `components/auth/presets/auth-card.tsx`, which shows WeatherMind as visible text in the toolbar.
+- All three auth forms share `components/auth/presets/email-field.tsx`. Registration and password recovery lock the address during code verification.
 - `app/[locale]/layout.tsx` uses Geist for body text and loads Geist Mono on demand for charts, tables, and code blocks.
 - `app/[locale]/dashboard/ai-agent/page.tsx` — AI assistant page RSC: conversation list + current conversation's initial messages, `?id=` canonical redirect
 - `app/[locale]/dashboard/ai-agent/setup/page.tsx` — unconfigured-model hint page (client-redirected here)
@@ -275,6 +276,7 @@ flowchart LR
 - `hooks/use-paginated-navigation.ts` — server-side URL pagination navigation (writes the query string then router.push, preserving baseQuery)
 - `app/[locale]/dashboard/history/page.tsx` — history page RSC: last 7 days of daily snapshots
 - `components/dashboard/history/history-view.tsx` — history table + charts
+- `components/dashboard/history/history-charts.tsx` — groups temperature and precipitation by city-local date and averages the providers available on each day.
 - `app/[locale]/dashboard/cities/page.tsx` — city list page (`?page=` pagination); `components/dashboard/cities/*` — list + add/delete dialog
 - `app/[locale]/dashboard/logs/page.tsx` — run-logs page (admin, `weather_runs` pagination); `components/dashboard/logs/logs-view.tsx`
 - `app/[locale]/dashboard/settings/page.tsx` — settings page; `components/dashboard/settings/model-config-card.tsx` — model config form

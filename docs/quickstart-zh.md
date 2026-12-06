@@ -179,7 +179,7 @@ flowchart LR
 
 ### 天气采集管道
 
-- `lib/weather/pipeline.ts` — 主入口：`runWeatherPipeline`（采集）/ `runWeatherBackfill`（历史回填）；城×源并发、落库、清理、写运行记录，恒不抛错
+- `lib/weather/pipeline.ts` — `runWeatherPipeline`（采集）和 `runWeatherBackfill`（历史回填）共用城市查询、并发调度和运行记录。常规采集负责清理过期快照。
 - `lib/weather/providers/index.ts` — `ProviderAdapter` 契约 + 三源注册表
 - `lib/weather/providers/open-meteo.ts` — 免 key 源 adapter（naive 本地时间转 UTC）
 - `lib/weather/providers/openweather.ts` — OpenWeatherMap adapter
@@ -254,6 +254,7 @@ flowchart LR
 
 - `components/notlogin/` 的落地页导航在窄屏分为两行。页首和页脚按显示尺寸加载装饰图标，并用相邻文字显示品牌名称。
 - 登录、注册和找回密码页共用 `components/auth/presets/auth-card.tsx`，品牌工具条通过可见文字显示 WeatherMind。
+- 三种认证表单共用 `components/auth/presets/email-field.tsx`，注册和找回密码在验码时锁定邮箱。
 - `app/[locale]/layout.tsx` — 正文使用 Geist，图表、表格和代码块用到 Geist Mono 时按需加载
 - `app/[locale]/dashboard/ai-agent/page.tsx` — AI 助手页 RSC：会话列表 + 当前会话初始消息，`?id=` 补齐重定向
 - `app/[locale]/dashboard/ai-agent/setup/page.tsx` — 未配置模型提示页（客户端重定向至此）
@@ -275,6 +276,7 @@ flowchart LR
 - `hooks/use-paginated-navigation.ts` — 服务端 URL 分页导航（写查询串后 router.push，保留 baseQuery）
 - `app/[locale]/dashboard/history/page.tsx` — 历史页 RSC：近 7 天每日快照
 - `components/dashboard/history/history-view.tsx` — 历史表格 + 图表
+- `components/dashboard/history/history-charts.tsx` — 温度和降水按城市本地日期分组，根据各日可用数据源计算均值。
 - `app/[locale]/dashboard/cities/page.tsx` — 城市列表页（`?page=` 分页）；`components/dashboard/cities/*` — 列表 + 增删对话框
 - `app/[locale]/dashboard/logs/page.tsx` — 采集日志页（管理员，`weather_runs` 分页）；`components/dashboard/logs/logs-view.tsx`
 - `app/[locale]/dashboard/settings/page.tsx` — 设置页；`components/dashboard/settings/model-config-card.tsx` — 模型配置表单

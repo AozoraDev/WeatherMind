@@ -5,6 +5,7 @@ import { useMutation } from "@tanstack/react-query"
 import { useTranslations } from "next-intl"
 import { useState } from "react"
 
+import { EmailField } from "@/components/auth/presets/email-field"
 import { ButtonBlue, ButtonGreen } from "@/components/ui-preset/button"
 import { useToast } from "@/components/ui-preset/toast"
 import { Link, useRouter } from "@/i18n/navigation"
@@ -90,23 +91,7 @@ export function RegisterForm() {
       }}
     >
       <form.Field name="email">
-        {(field) => (
-          <AuthField
-            label={t("email")}
-            errors={field.state.meta.errors}
-            inputProps={{
-              id: field.name,
-              name: field.name,
-              type: "email",
-              placeholder: "you@example.com",
-              autoComplete: "email",
-              disabled: step === "verify",
-              value: field.state.value,
-              onChange: (e) => field.handleChange(e.target.value),
-              onBlur: field.handleBlur,
-            }}
-          />
-        )}
+        {(field) => <EmailField field={field} disabled={step === "verify"} />}
       </form.Field>
 
       {step === "send" ? (

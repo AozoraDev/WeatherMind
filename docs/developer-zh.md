@@ -51,9 +51,12 @@ proxy.ts                根中间件（intl 协商 + 会话刷新 + 路由守卫
 采集管道将 Open-Meteo、OpenWeatherMap 和 WeatherAPI.com 的数据归一化后写入数据库。`runWeatherPipeline` 负责采集，`runWeatherBackfill` 回填每日历史快照。
 
 ### `pipeline.ts` — 采集管道主流程
+
+常规采集和历史回填共用启用城市查询、城与数据源的并发调度、失败统计和 `weather_runs` 记录。
+
 - `runWeatherPipeline(trigger)` — 并发采集启用城市的各数据源，写入快照，清理 7 天前的快照，并记录 `weather_runs`。单个组合失败时，将错误记录到 `RunSummary`，其他组合继续采集。
 - `runWeatherBackfill(days)` — 历史回填：只写 `weather_daily`（temperature 取高低温均值）、按城市时区窗口过滤、不做窗口清理
-- 内部：`writeCell`（实时+每日快照 upsert）、`writeDailyRow`（当日快照，预报缺当天 slot 时用实时兜底）、`writeBackfillDay`、`cleanupAfterRun`（清理 7 天前）、`openRun`/`finalizeRun`（运行记录）
+- `runWeatherJob` 运行两条流程。`writeCell` 写入实时天气，缺少当天预报时用实时数据生成当日快照。两条流程都通过 `writeDailyRow` 写入每日快照。
 - 类型：`RunSummary`、`RunStatus`（success/partial/failed）、`CellError`
 
 ### `daily.ts` — 城市时区日期工具（纯函数）
@@ -423,7 +426,7 @@ proxy.ts                根中间件（intl 协商 + 会话刷新 + 路由守卫
 ### `components/auth/presets/`
 - `auth-card.tsx` — 认证页外壳（返回落地页按钮 + 语言切换 + 网格背景 + 磨砂玻璃卡）
 - `auth-field.tsx` — 标签 + 输入框 + 内联错误容器
-- `email-field.tsx` — 邮箱输入预设（固定 placeholder/autofill 语义，验码步锁定邮箱）
+- `email-field.tsx` — 登录、注册和找回密码共用的邮箱字段，统一邮箱自动填充，注册和找回密码在验码时锁定邮箱
 - `field-error.tsx` — 渲染 schema issue 信息（message 即 i18n key）
 
 ### `components/dashboard/forecast/`
@@ -449,7 +452,7 @@ proxy.ts                根中间件（intl 协商 + 会话刷新 + 路由守卫
 
 ### `components/dashboard/history/`
 - `history-view.tsx` — 历史视图：城市选择器 + 管理员刷新/回填 + 图表 + 每日表格（前端切片分页，每页 20 条）
-- `history-charts.tsx` — 4 个 KPI 瓦片 + 温度趋势折线（三源 high/low + 跨源区间带）+ 每日降水柱状 + 天气分布卡
+- `history-charts.tsx` — 展示四项概览指标、三源温度折线与跨源区间带、每日降水柱状图和天气分布。温度和降水共用城市本地日期分组，均值只用当日可用数据源，缺源时对应折线断开。
 
 ### `components/dashboard/`
 - `weather-source-display.ts` — 预报卡片、历史图表和历史表格共享的天气源配色与排列顺序

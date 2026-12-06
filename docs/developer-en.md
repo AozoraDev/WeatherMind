@@ -51,9 +51,12 @@ Weather adapters, server-side model calls, and browser model-list requests use t
 The pipeline normalizes and stores weather data from Open-Meteo, OpenWeatherMap, and WeatherAPI.com. `runWeatherPipeline` handles ingestion and `runWeatherBackfill` backfills daily history.
 
 ### `pipeline.ts` — pipeline orchestrator
+
+Ingestion and history backfill share the active-city query, concurrent scheduling of city and provider pairs, failure counts, and `weather_runs` logging.
+
 - `runWeatherPipeline(trigger)` — Fetches active city and provider pairs concurrently, writes snapshots, prunes snapshots older than seven days, and records the run in `weather_runs`. A failure in one pair is recorded in `RunSummary`, and collection continues for the other pairs.
 - `runWeatherBackfill(days)` — history backfill: writes `weather_daily` only (temperature = high/low mean), filters to the city-timezone window, no window pruning
-- Internals: `writeCell` (current + daily upsert), `writeDailyRow` (today snapshot, falls back to realtime when today's forecast slot is missing), `writeBackfillDay`, `cleanupAfterRun`, `openRun` / `finalizeRun`
+- `runWeatherJob` runs both workflows. `writeCell` upserts current weather and falls back to it when the forecast has no slots for today. `writeDailyRow` upserts daily snapshots for both workflows.
 - Types: `RunSummary`, `RunStatus` (success/partial/failed), `CellError`
 
 ### `daily.ts` — city-timezone date utilities (pure functions)
@@ -423,7 +426,7 @@ Resolves `?city=` to one city → fetches that city's three-source `weather_curr
 ### `components/auth/presets/`
 - `auth-card.tsx` — auth page shell (back-to-landing + language toggle + grid background + frosted-glass card)
 - `auth-field.tsx` — label + input + inline-error container
-- `email-field.tsx` — email input preset (fixed placeholder/autofill semantics; locks the email during the verify step)
+- `email-field.tsx` — shared email field for login, registration, and password recovery. It provides consistent email autofill and locks the address during code verification for registration and recovery.
 - `field-error.tsx` — renders schema issue messages (message = i18n key)
 
 ### `components/dashboard/forecast/`
@@ -449,7 +452,7 @@ Resolves `?city=` to one city → fetches that city's three-source `weather_curr
 
 ### `components/dashboard/history/`
 - `history-view.tsx` — history view: city selector + admin refresh/backfill + charts + daily table (client-side slice pagination, 20 per page)
-- `history-charts.tsx` — 4 KPI tiles + temperature-trend line (3 sources × high/low + cross-source band) + daily precipitation bars + weather-distribution cards
+- `history-charts.tsx` — shows four summary metrics, temperature lines for three providers with a cross-provider band, daily precipitation bars, and the distribution of weather conditions. Temperature and precipitation share groups by city-local date. Averages use the available providers for that day, and a missing provider leaves a gap in its line.
 
 ### `components/dashboard/`
 - `weather-source-display.ts` — shared provider colors and display order for the forecast card, history charts, and history table

@@ -94,14 +94,16 @@ const CATEGORY_TINTS: Record<ConditionCategory, { text: string; bg: string }> =
 // bandLow / bandRange 为背景区间带：当日跨平台温度下界与「下界→上界」的高度
 type TempPoint = {
   day: string
-  "open-meteo-high": number
-  "open-meteo-low": number
-  "openweather-high": number
-  "openweather-low": number
-  "weatherapi-high": number
-  "weatherapi-low": number
   bandLow: number
   bandRange: number
+} & Partial<Record<`${WeatherSource}-${"high" | "low"}`, number>>
+
+// 每日均值只使用该日有数据的天气源。
+function dailyMean(
+  rows: DailyRow[],
+  field: "high_temp" | "low_temp" | "precipitation"
+): number {
+  return rows.reduce((sum, row) => sum + row[field], 0) / rows.length
 }
 
 // 卡片顶部渐变饰条：负边距抵消 Card 自身内边距，使其贴住卡片上缘（与城市卡同一签名）
@@ -194,30 +196,36 @@ export function HistoryCharts({ rows }: { rows: DailyRow[] }) {
     return config
   }, [t])
 
-  // 每天一行，按天升序；缺源的列保持 undefined 让 Recharts 断线，
-  // 同时按天聚合区间带（当日全部平台值的上下界）
-  const tempPoints = useMemo(() => {
-    type Acc = { point: Partial<TempPoint>; temps: number[] }
-    const map = new Map<string, Acc>()
+  // 温度折线、平均温度和降水共用城市本地日期分组。
+  const { byDay, orderedDays } = useMemo(() => {
+    const byDay = new Map<string, DailyRow[]>()
     for (const row of rows) {
-      let acc = map.get(row.day)
-      if (!acc) {
-        acc = { point: { day: row.day }, temps: [] }
-        map.set(row.day, acc)
-      }
-      acc.point[`${row.source}-high`] = row.high_temp
-      acc.point[`${row.source}-low`] = row.low_temp
-      acc.temps.push(row.high_temp, row.low_temp)
+      const dayRows = byDay.get(row.day) ?? []
+      dayRows.push(row)
+      byDay.set(row.day, dayRows)
     }
-    return [...map.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([, { point, temps }]) => {
-        const low = Math.min(...temps)
-        const high = Math.max(...temps)
-        // 区间高度 = 上界 - 下界，叠加在 bandLow 之上形成带，避免双轴
-        return { ...point, bandLow: low, bandRange: high - low } as TempPoint
-      })
+    const orderedDays = [...byDay].sort(([a], [b]) => a.localeCompare(b))
+    return { byDay, orderedDays }
   }, [rows])
+
+  // 每天一行，缺源的列留空，让 Recharts 在该处断线。
+  const tempPoints = useMemo(() => {
+    return orderedDays.map(([day, dayRows]) => {
+      const temps = dayRows.flatMap((row) => [row.high_temp, row.low_temp])
+      const low = Math.min(...temps)
+      // 区间高度叠加在下界之上形成温度带，避免使用双轴。
+      const point: TempPoint = {
+        day,
+        bandLow: low,
+        bandRange: Math.max(...temps) - low,
+      }
+      for (const row of dayRows) {
+        point[`${row.source}-high`] = row.high_temp
+        point[`${row.source}-low`] = row.low_temp
+      }
+      return point
+    })
+  }, [orderedDays])
 
   // Y 轴范围：全部最高/最低温取整后再上下各留 1°，避免曲线贴边
   const yDomain = useMemo<[number, number]>(() => {
@@ -228,44 +236,29 @@ export function HistoryCharts({ rows }: { rows: DailyRow[] }) {
 
   // 平均最高/最低温：先按日取当日可用平台均值，再对全部天数取平均（口径与降水一致）
   const averages = useMemo(() => {
-    const byDay = new Map<string, { high: number[]; low: number[] }>()
-    for (const row of rows) {
-      const acc = byDay.get(row.day) ?? { high: [], low: [] }
-      acc.high.push(row.high_temp)
-      acc.low.push(row.low_temp)
-      byDay.set(row.day, acc)
-    }
     const days = [...byDay.values()]
     if (!days.length) return { high: 0, low: 0 }
-    const mean = (arr: number[]) =>
-      arr.reduce((a, b) => a + b, 0) / (arr.length || 1)
-    const high = days.reduce((s, d) => s + mean(d.high), 0) / days.length
-    const low = days.reduce((s, d) => s + mean(d.low), 0) / days.length
+    const high =
+      days.reduce((sum, day) => sum + dailyMean(day, "high_temp"), 0) /
+      days.length
+    const low =
+      days.reduce((sum, day) => sum + dailyMean(day, "low_temp"), 0) /
+      days.length
     return { high, low }
-  }, [rows])
+  }, [byDay])
 
   // 降水聚合：按日取当日可用平台的均值（与表格并列展示口径一致），再累加为区间总量；
   // 顺带记录降水峰值日，供条形图高亮与底部提示
   const precip = useMemo(() => {
-    const byDay = new Map<string, number[]>()
-    for (const row of rows) {
-      const arr = byDay.get(row.day) ?? []
-      arr.push(row.precipitation)
-      byDay.set(row.day, arr)
-    }
-    const days = [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b))
-    const total = days.reduce(
-      (sum, [, vals]) => sum + vals.reduce((a, b) => a + b, 0) / vals.length,
-      0
-    )
-    const bars = days.map(([day, vals]) => {
+    const bars = orderedDays.map(([day, dayRows]) => {
       const [y, m, d] = day.split("-").map(Number)
       return {
         day,
         label: shortFmt.format(new Date(y, m - 1, d)),
-        value: vals.reduce((a, b) => a + b, 0) / vals.length,
+        value: dailyMean(dayRows, "precipitation"),
       }
     })
+    const total = bars.reduce((sum, bar) => sum + bar.value, 0)
     // 峰值日：纯函数找最大项索引，避免在渲染闭包内改 let 变量
     const peakIndex = bars.reduce(
       (best, bar, i, arr) => (bar.value > arr[best].value ? i : best),
@@ -273,7 +266,7 @@ export function HistoryCharts({ rows }: { rows: DailyRow[] }) {
     )
     const peak = bars.length ? { ...bars[peakIndex], index: peakIndex } : null
     return { total, bars, peak }
-  }, [rows, shortFmt])
+  }, [orderedDays, shortFmt])
 
   // 天气聚合：同一分类按天去重统计出现天数（避免同一天三平台重复计数），
   // 按天数降序；首项即主导天气，其余供分布卡逐行渲染

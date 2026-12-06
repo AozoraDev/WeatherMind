@@ -15,6 +15,7 @@ import {
   providers,
   type AdapterErrorCode,
   type HistoryDay,
+  type ProviderAdapter,
 } from "@/lib/weather/providers"
 
 export type RunStatus = "success" | "partial" | "failed"
@@ -83,51 +84,29 @@ async function writeCell(
   )
   if (currentError) throw new Error(currentError.message)
 
-  // 每日快照落库（覆盖当日一行），失败由外层 catch 计为该格 db 失败
-  await writeDailyRow(supabase, city, data)
-}
-
-// 单格每日快照：按城市本地日聚合预报 slot，upsert 覆盖当日一行（onConflict 城×源×日）；
-// 预报不含当天 slot（OWM 午夜边界）时由 todayAggregate 用实时数据兜底，保证当天必有一行。
-// temperature 取采集时刻实时温度作为当日快照
-async function writeDailyRow(
-  supabase: SupabaseClient,
-  city: CityPoint,
-  data: NormalizedWeather
-): Promise<void> {
-  const agg = todayAggregate(
+  // 预报缺当天数据时以实时数据兜底，temperature 始终取实时温度。
+  const day = todayAggregate(
     city.timezone,
     data.fetchedAt,
     data.forecast,
     data.current
   )
-
-  const { error } = await supabase.from("weather_daily").upsert(
-    {
-      city_id: city.id,
-      source: data.source,
-      day: agg.day,
-      high_temp: agg.highTemp,
-      low_temp: agg.lowTemp,
-      temperature: data.current.temperature,
-      precipitation: agg.precipitation,
-      condition_code: agg.conditionCode,
-      condition_label: agg.conditionLabel,
-      condition_category: agg.conditionCategory,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: "city_id,source,day" }
+  await writeDailyRow(
+    supabase,
+    city,
+    data.source,
+    day,
+    data.current.temperature
   )
-  if (error) throw new Error(error.message)
 }
 
-// 回填单日落库：upsert weather_daily（onConflict 城×源×日）。
-// temperature 列非空且历史视图不展示，取高低温均值占位
-async function writeBackfillDay(
+// 单日天气快照按城市、数据源和日期覆盖已有记录。
+async function writeDailyRow(
   supabase: SupabaseClient,
   city: CityPoint,
   source: WeatherSource,
-  day: HistoryDay
+  day: HistoryDay,
+  temperature: number
 ): Promise<void> {
   const { error } = await supabase.from("weather_daily").upsert(
     {
@@ -136,7 +115,7 @@ async function writeBackfillDay(
       day: day.day,
       high_temp: day.highTemp,
       low_temp: day.lowTemp,
-      temperature: (day.highTemp + day.lowTemp) / 2,
+      temperature,
       precipitation: day.precipitation,
       condition_code: day.conditionCode,
       condition_label: day.conditionLabel,
@@ -165,97 +144,113 @@ async function cleanupAfterRun(
   }
 }
 
-// 主入口：对每个启用城市 × 每个数据源拉取并落库，返回运行摘要；永不抛错
-export async function runWeatherPipeline(
-  trigger: RunTrigger
-): Promise<RunSummary> {
-  // 用 service_role 客户端：开启 RLS 后 cron 无会话、anon key 读写会被拒，
-  // 采集写入必须绕过 RLS（调用方已做管理员/密钥鉴权）
-  const supabase = createServiceClient()
+// 回填窗口内逐日落库，非空的 temperature 列取高低温均值。
+async function writeBackfill(
+  supabase: SupabaseClient,
+  city: CityPoint,
+  source: WeatherSource,
+  days: HistoryDay[]
+): Promise<void> {
+  for (const day of days) {
+    await writeDailyRow(
+      supabase,
+      city,
+      source,
+      day,
+      (day.highTemp + day.lowTemp) / 2
+    )
+  }
+}
 
-  // 1. 读启用的城市；查询失败或无城市时也记一条 failed 运行
+// 处理一个城市和数据源的组合，保留适配器错误与落库错误的区别。
+async function updateCell(
+  supabase: SupabaseClient,
+  city: CityPoint,
+  provider: ProviderAdapter,
+  backfillDays: number | null
+): Promise<CellError | null> {
+  try {
+    let write: Promise<void>
+    if (backfillDays === null) {
+      const result = await provider.fetchCurrentAndForecast(city)
+      if (!result.ok) return result.error
+      write = writeCell(supabase, city, result.data)
+    } else {
+      const result = await provider.fetchDailyHistory(city, backfillDays)
+      if (!result.ok) return result.error
+      // 按城市本地日期过滤，防止数据源返回窗口之外的日期。
+      const { from, to } = recentWindow(city.timezone, backfillDays)
+      const days = result.daily.filter(
+        (day) => day.day >= from && day.day <= to
+      )
+      write = writeBackfill(supabase, city, provider.source, days)
+    }
+
+    try {
+      await write
+      return null
+    } catch {
+      return "db"
+    }
+  } catch {
+    return "parse"
+  }
+}
+
+// 采集和回填共用城市查询、并发调度、结果统计与运行日志。
+async function runWeatherJob(
+  trigger: RunTrigger,
+  backfillDays: number | null
+): Promise<RunSummary> {
+  // 定时任务没有用户会话，管理员和定时任务均通过受信客户端写入。
+  const supabase = createServiceClient()
   const { data: cityRows, error: cityError } = await supabase
     .from("cities")
     .select("*")
     .eq("is_active", true)
     .order("name_en")
 
-  if (cityError || !cityRows || cityRows.length === 0) {
-    const runId = await openRun(supabase, trigger)
-    const firstError = cityError?.message ?? "no active cities"
-    await finalizeRun(supabase, runId, "failed", {
-      total: 0,
-      succeeded: 0,
-      failed: 0,
-      firstError,
-    })
-    return {
-      runId,
-      status: "failed",
-      trigger,
-      totalCells: 0,
-      succeeded: 0,
-      failed: 0,
-      errors: [],
-    }
-  }
-
-  const cities = (cityRows as CityRow[]).map(toCityPoint)
-  const total = cities.length * providers.length
+  const cities = cityError
+    ? []
+    : ((cityRows ?? []) as CityRow[]).map(toCityPoint)
   const runId = await openRun(supabase, trigger)
-  const errors: RunSummary["errors"] = []
-  let succeeded = 0
-
-  // 2. 并发拉取 城×源；adapter 自身不抛错，这里再 try/catch 兜底，
-  //    单源失败只计一格，不影响整轮（闭包恒返回结果对象，绝不 reject）
-  const cells = cities.flatMap((city) =>
-    providers.map(async (provider) => {
-      try {
-        const result = await provider.fetchCurrentAndForecast(city)
-        if (!result.ok) {
-          return {
-            city,
-            source: provider.source,
-            error: result.error as CellError,
-          }
-        }
-        try {
-          await writeCell(supabase, city, result.data)
-          return { city, source: provider.source, ok: true }
-        } catch {
-          return { city, source: provider.source, error: "db" as CellError }
-        }
-      } catch {
-        return { city, source: provider.source, error: "parse" as CellError }
-      }
-    })
-  )
-
-  // 单元格闭包对成功/失败都返回对象、绝不 reject，故用 all 直接收结果
-  const results = await Promise.all(cells)
-  for (const cell of results) {
-    if ("ok" in cell) {
-      succeeded += 1
-    } else {
-      errors.push({
-        city: cell.city.nameEn,
-        source: cell.source,
-        error: cell.error,
+  const results = await Promise.all(
+    cities.flatMap((city) =>
+      providers.map(async (provider) => {
+        const error = await updateCell(supabase, city, provider, backfillDays)
+        return error === null
+          ? null
+          : { city: city.nameEn, source: provider.source, error }
       })
-    }
-  }
-  const failed = total - succeeded
+    )
+  )
+  const errors = results.filter((cell) => cell !== null)
+  const total = results.length
+  const failed = errors.length
+  const succeeded = total - failed
 
-  // 3. 收尾：先做维护清理（失败仅记录，次日运行自愈），再写运行终态
-  await cleanupAfterRun(supabase, cities).catch((e: unknown) => {
-    console.error("清理历史天气数据失败，将于下一次运行重试", e)
-  })
+  if (backfillDays === null && cities.length > 0) {
+    // 仅常规采集清理过期快照，清理失败不影响运行终态。
+    await cleanupAfterRun(supabase, cities).catch((error: unknown) => {
+      console.error("清理历史天气数据失败，将于下一次运行重试", error)
+    })
+  }
 
   const status: RunStatus =
-    failed === 0 ? "success" : succeeded === 0 ? "failed" : "partial"
-  const firstError = errors[0]
-    ? `${errors[0].city}/${errors[0].source}:${errors[0].error}`
-    : null
+    cities.length === 0
+      ? "failed"
+      : failed === 0
+        ? "success"
+        : succeeded === 0
+          ? "failed"
+          : "partial"
+  const firstFailure = errors[0]
+  const firstError =
+    cities.length === 0
+      ? (cityError?.message ?? "no active cities")
+      : firstFailure
+        ? `${firstFailure.city}/${firstFailure.source}:${firstFailure.error}`
+        : null
   await finalizeRun(supabase, runId, status, {
     total,
     succeeded,
@@ -274,112 +269,16 @@ export async function runWeatherPipeline(
   }
 }
 
-// 历史回填主入口：对每个启用城市 × 每个数据源回填近 days 天（含今天）每日快照。
-// 与 runWeatherPipeline 的区别：只写 weather_daily、temperature 取高低温均值、
-// 不写实时表、不做窗口清理（upsert 覆盖窗口内已有行）；永不抛错
+// 采集每个启用城市的实时天气和当日快照。
+export async function runWeatherPipeline(
+  trigger: RunTrigger
+): Promise<RunSummary> {
+  return runWeatherJob(trigger, null)
+}
+
+// 手动回填近 days 天（含今天）的每日快照。
 export async function runWeatherBackfill(days: number): Promise<RunSummary> {
-  const supabase = createServiceClient()
-
-  // 1. 读启用的城市；查询失败或无城市时也记一条 failed 运行（镜像常规管道）
-  const { data: cityRows, error: cityError } = await supabase
-    .from("cities")
-    .select("*")
-    .eq("is_active", true)
-    .order("name_en")
-
-  if (cityError || !cityRows || cityRows.length === 0) {
-    const runId = await openRun(supabase, "manual")
-    const firstError = cityError?.message ?? "no active cities"
-    await finalizeRun(supabase, runId, "failed", {
-      total: 0,
-      succeeded: 0,
-      failed: 0,
-      firstError,
-    })
-    return {
-      runId,
-      status: "failed",
-      trigger: "manual",
-      totalCells: 0,
-      succeeded: 0,
-      failed: 0,
-      errors: [],
-    }
-  }
-
-  const cities = (cityRows as CityRow[]).map(toCityPoint)
-  const total = cities.length * providers.length
-  const runId = await openRun(supabase, "manual")
-  const errors: RunSummary["errors"] = []
-  let succeeded = 0
-
-  // 2. 并发回填 城×源；adapter 不抛错，这里再兜底，单源失败只计一格
-  const cells = cities.flatMap((city) =>
-    providers.map(async (provider) => {
-      try {
-        const result = await provider.fetchDailyHistory(city, days)
-        if (!result.ok) {
-          return {
-            city,
-            source: provider.source,
-            error: result.error as CellError,
-          }
-        }
-        // 统一按城市时区过滤窗口，防 adapter 混入窗口外日期（Open-Meteo 会带未来天）
-        const { from, to } = recentWindow(city.timezone, days)
-        const inWindow = result.daily.filter(
-          (d) => d.day >= from && d.day <= to
-        )
-        try {
-          for (const day of inWindow) {
-            await writeBackfillDay(supabase, city, provider.source, day)
-          }
-          return { city, source: provider.source, ok: true }
-        } catch {
-          return { city, source: provider.source, error: "db" as CellError }
-        }
-      } catch {
-        return { city, source: provider.source, error: "parse" as CellError }
-      }
-    })
-  )
-
-  const results = await Promise.all(cells)
-  for (const cell of results) {
-    if ("ok" in cell) {
-      succeeded += 1
-    } else {
-      errors.push({
-        city: cell.city.nameEn,
-        source: cell.source,
-        error: cell.error,
-      })
-    }
-  }
-  const failed = total - succeeded
-
-  // 3. 写运行终态；无收尾清理（回填只写窗口内）
-  const status: RunStatus =
-    failed === 0 ? "success" : succeeded === 0 ? "failed" : "partial"
-  const firstError = errors[0]
-    ? `${errors[0].city}/${errors[0].source}:${errors[0].error}`
-    : null
-  await finalizeRun(supabase, runId, status, {
-    total,
-    succeeded,
-    failed,
-    firstError,
-  })
-
-  return {
-    runId,
-    status,
-    trigger: "manual",
-    totalCells: total,
-    succeeded,
-    failed,
-    errors,
-  }
+  return runWeatherJob("manual", days)
 }
 
 // 登记一次运行（running 状态），返回 runId
