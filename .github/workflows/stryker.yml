@@ -1,4 +1,4 @@
-# Stryker 变异测试：PR 触发，对变更的 lib/ 与 supabase/ 源文件中「有测试」的定向跑。
+# Stryker 变异测试：PR 触发，对白名单内有对应测试的变更源文件定向运行。
 # 不发 PR 评论：结果在 job 日志中查看，同时上传报告 artifact 便于排查。
 name: Stryker Mutation Testing
 
@@ -32,7 +32,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # 计算变异范围：白名单策略——只跑 PR 变更的 lib/ 与 supabase/ 中「有测试」且「在 stryker.config.json mutate 白名单内」的源文件。
+      # 计算变异范围：只跑有对应测试且在 stryker.config.json mutate 白名单内的 PR 变更源文件。
       # 白名单以 stryker.config.json 的 mutate 数组为准（与本地 pnpm test:stryker 口径一致），
       # 静态内容为主的源文件（如 prompt.ts 的提示词文案表）不在白名单内，不纳入变异，避免门禁被内容串拖垮
       - name: Compute mutation scope
@@ -50,14 +50,13 @@ jobs:
               pull_number: context.payload.pull_request.number,
               per_page: 100,
             })
-            // 白名单：仅当存在同名测试文件时该源文件才纳入变异
+            // 白名单：仅当 test/ 下对应路径存在同名测试时才纳入变异
             const isTested = (f) =>
-              ['.test.ts', '.test.tsx'].some((ext) => fs.existsSync(f.replace(/\.ts$/, ext)))
+              ['.test.ts', '.test.tsx'].some((ext) => fs.existsSync(`test/${f.replace(/\.ts$/, ext)}`))
             const sources = files
               .map((f) => f.filename)
               .filter(
                 (f) =>
-                  (f.startsWith('lib/') || f.startsWith('supabase/')) &&
                   f.endsWith('.ts') &&
                   !f.includes('.test.') &&
                   !f.endsWith('.d.ts') &&
@@ -76,7 +75,7 @@ jobs:
 
       - name: Skip mutation tests
         if: steps.scope.outputs.mode == 'skip'
-        run: echo "No lib/ source files changed in this PR; skipping mutation tests"
+        run: echo "No changed source files match the mutation whitelist and have mirrored tests"
 
       # 不单独发 PR 评论，结果以日志形式查看；变异失败（低于阈值）也上传报告便于排查
       - name: Upload Stryker report

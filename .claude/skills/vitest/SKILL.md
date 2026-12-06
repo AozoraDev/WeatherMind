@@ -9,8 +9,8 @@ description: 写测试前必调——Vitest 单测/组件/集成。范围见 rul
 
 ## 环境
 - 安装：`pnpm add -D vitest @vitejs/plugin-react jsdom @testing-library/react @testing-library/jest-dom @testing-library/user-event`
-- vitest.config.ts：`jsdom`、setupFiles jest-dom、alias `@`→`./`
-- `pnpm test`/`test:coverage`/`test:stryker`；测试文件同目录 `*.test.ts(x)`
+- vitest.config.ts：`jsdom`、`test/vitest.setup.ts` 引入 jest-dom、alias `@`→`./`
+- `pnpm test`/`test:coverage`/`test:stryker`。测试放在根目录的 `test/` 下，目录层级与被测源码一致，例如 `test/lib/transport/http.test.ts` 对应 `lib/transport/http.ts`。
 
 ## 三类测试
 - 单测：纯函数/lib。`describe`+`it`+`expect`，不渲染
@@ -23,7 +23,7 @@ description: 写测试前必调——Vitest 单测/组件/集成。范围见 rul
 
 ## 覆盖率（Codecov）
 回归门禁不刷数字：`pnpm test:coverage` 看 `text`+`./coverage/lcov.info`
-只统计 `lib/**`、`supabase/**`；CI codecov-action@v5 OIDC 免 token；门禁 `target:auto`+`threshold:1%`
+统计 `lib/**`、`supabase/**` 与 `api/ai-agent/shared/route-helpers.ts`。CI 使用 codecov-action@v5 和 OIDC，门禁为 `target:auto` 与 `threshold:1%`。
 改 lib 逻辑提交前本地跑，确保新行有断言；覆盖率≠有效性
 
 ## 变异（Stryker）

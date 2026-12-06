@@ -8,22 +8,16 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: "jsdom",
-    setupFiles: ["./vitest.setup.ts"],
+    include: ["test/**/*.{test,spec}.?(c|m)[jt]s?(x)"],
+    setupFiles: ["./test/vitest.setup.ts"],
     coverage: {
       // v8 覆盖率：lcov 供 codecov 上传，text 供 CI 日志查看
       provider: "v8",
       reporter: ["text", "lcov"],
       reportsDirectory: "./coverage",
-      // 只统计 lib/ 与 supabase/ 下的业务逻辑；生成/配置类文件排除，保证数字真实
-      include: ["lib/**", "supabase/**"],
-      // 测试共享夹具（fakeSupabase 等）不属于被测业务，不计入覆盖率
-      exclude: [
-        "**/*.test.*",
-        "**/*.d.ts",
-        "**/*.config.*",
-        "**/*.sql",
-        "**/test-utils.ts",
-      ],
+      // 统计 lib/、supabase/ 与聊天和预报共用的流式路由工具。
+      include: ["lib/**", "supabase/**", "api/ai-agent/shared/route-helpers.ts"],
+      exclude: ["test/**", "**/*.d.ts", "**/*.config.*", "**/*.sql"],
     },
   },
   resolve: {
