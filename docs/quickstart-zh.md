@@ -142,6 +142,7 @@ flowchart LR
 - **五个工具**（`lib/ai-agent/agent/tools.ts`）：`query_city`（ILIKE 搜城市，转义 PostgREST 分隔符）、`query_sources`（当日各源快照）、`query_weather_history`（近 7 天历史，上限与平台保留窗口一致）、`query_forecast`（读今日权威预报）、`generate_forecast`（**异步委托子 Agent**，消费 `runForecastAgentStream`，无 email 拒绝——认领需 created_by）；
 - **会话持久化**：`ai_conversations` 表（user_id 隔离 + messages jsonb），消息经 RPC `append_conversation_message` 原子追加（单条 UPDATE 行级追加，防多标签页读改写丢消息）；工具过程不落库，历史只含 user/assistant；
 - **流式回复**。路由向前端发送 `delta`、`rollback`、`a2ui`、`done` 和 `error`。工具事件由服务端处理，`rollback` 撤回工具步骤的临时文本。`request.signal` 传给模型调用，生成中断时已保存的用户消息仍可读取。
+- **回复语言**。助手正文跟随本轮提问，标题、表头和天气描述使用同一语言。简短输入无法判定语言时，先参考最近一次明确的提问语言，再使用界面语言。
 - **a2ui 卡片**：`lib/ai-agent/a2ui/forecast-card.ts` 把工具观察模板化成 v0.9 卡片消息（createSurface → updateComponents → updateDataModel），前端 `A2uiCard` 渲染 MetricTile 指标磁贴；模型不生成 UI、不转述数值，卡片只回读工具观察。
 
 ### 3. 请求与认证：谁能看什么

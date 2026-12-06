@@ -56,7 +56,11 @@ describe("buildMainAgentMessages", () => {
     const msgs = buildMainAgentMessages(
       [
         { role: "user", content: "hi", created_at: "2026-01-01T00:00:00Z" },
-        { role: "assistant", content: "hello", created_at: "2026-01-01T00:00:01Z" },
+        {
+          role: "assistant",
+          content: "hello",
+          created_at: "2026-01-01T00:00:01Z",
+        },
       ],
       "en",
       "2026-08-11"
@@ -66,4 +70,54 @@ describe("buildMainAgentMessages", () => {
     expect(msgs[1]).toEqual({ role: "user", content: "hi" })
     expect(msgs[2]).toEqual({ role: "assistant", content: "hello" })
   })
+
+  it.each([
+    {
+      locale: "zh" as const,
+      question: "What is the weather in Tokyo today? Can I go out?",
+      languageRule: "使用用户本轮提问的语言",
+      renderedParts: "标题、表头、天气描述和建议",
+      inferenceRule: "仅依据用户消息判断回答语言",
+    },
+    {
+      locale: "en" as const,
+      question: "東京の今日の天気はどうですか？",
+      languageRule: "Use the language of the latest user message",
+      renderedParts:
+        "headings, table headers, weather descriptions, and advice",
+      inferenceRule: "Infer the reply language only from user messages",
+    },
+  ])(
+    "$locale 界面按本轮用户提问指定正文语言",
+    ({ locale, question, languageRule, renderedParts, inferenceRule }) => {
+      const latest = {
+        role: "user" as const,
+        content: question,
+        created_at: "2026-12-07T00:00:01Z",
+      }
+      const messages = buildMainAgentMessages(
+        [
+          {
+            role: "user",
+            content: "大阪今天的天气怎么样？",
+            created_at: "2026-12-07T00:00:00Z",
+          },
+          {
+            role: "assistant",
+            content: "大阪の天気はこちらです。",
+            created_at: "2026-12-07T00:00:01Z",
+          },
+          latest,
+        ],
+        locale,
+        "2026-12-07"
+      )
+
+      expect(messages[0].role).toBe("system")
+      expect(messages[0].content).toContain(languageRule)
+      expect(messages[0].content).toContain(renderedParts)
+      expect(messages[0].content).toContain(inferenceRule)
+      expect(messages.at(-1)).toEqual({ role: "user", content: question })
+    }
+  )
 })

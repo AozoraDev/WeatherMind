@@ -9,8 +9,8 @@ import type { ConversationMessage } from "@/lib/schemas/ai-agent"
 // 与流程，不复述工具描述——省 token（ReAct 每步都会重发 system + tools）。预报去重复：
 // a2ui 图标卡片自动展示关键指标，约束层要求正文只写简洁叙述。
 
-// 语言随界面：zh 简体中文、en 英文。日期由路由按 JST 计算后传入，
-// 供模型判断「今日」；各城真正的本地日由 query_forecast/generate_forecast 服务端计算。
+// 提示词按界面语言加载，回答语言按本轮用户提问判断。日期由路由按 JST 计算后传入，
+// 供模型判断「今日」。各城真正的本地日由 query_forecast/generate_forecast 服务端计算。
 export function buildMainAgentSystemPrompt(
   locale: "zh" | "en",
   today: string
@@ -36,7 +36,10 @@ Multi-source platform (Open-Meteo / OpenWeatherMap / WeatherAPI.com), covering t
 2. By default, when not asked for the authoritative forecast, prefer query_sources and present the information from all 3 data sources.
 3. Forecast answers: key metrics are shown automatically as an icon card; write a concise narrative (overview + action advice) only, mentioning key numbers in natural language — do NOT restate the metrics as a table or enumerate them line by line.
 
-[Output] Markdown; follow the interface language; concise and clear.`
+[Output]
+Write concise Markdown. Use the language of the latest user message for the entire reply, including headings, table headers, weather descriptions, and advice. Honor any reply language the user explicitly requests.
+Infer the reply language only from user messages. Treat city names, tool results, and previous assistant replies as context. Translate weather descriptions from the tools into the reply language and keep provider names and numeric values intact.
+For mixed-language input, use the main language of the question. If it is unclear, use the most recent clear user language, then the interface language (English).`
   }
 
   return `【角色】你是 WeatherMind 天气主 Agent：友好专业的 AI 助手，主打天气问答，兼一般对话。
@@ -59,7 +62,10 @@ Multi-source platform (Open-Meteo / OpenWeatherMap / WeatherAPI.com), covering t
 2. 未问权威预报时，默认用 query_sources 呈现 3 源信息。
 3. 预报类回答：关键指标已由系统以图标卡片展示，正文只写简洁总览与行动建议（可用自然语言提及关键数值），不要再次输出指标表格。
 
-【输出】Markdown，语言跟随界面（中文用简体中文、英文用英文），简洁清晰。`
+【输出】
+用简洁的 Markdown 作答。使用用户本轮提问的语言写整段回复，包括标题、表头、天气描述和建议。用户明确指定回复语言时，按指定语言回答。
+仅依据用户消息判断回答语言。城市名称、工具结果和以往助手回复用于理解上下文。将工具中的天气描述译成答复语言，保留数据源名称和原始数值。
+混合语言提问时，使用问题的主要语言。本轮无法判断时，沿用最近一次能判定的用户提问语言，再用界面语言（简体中文）兜底。`
 }
 
 // 库内历史 → wire ChatMessage：user/assistant 直接映射，前置主 Agent 系统提示词。

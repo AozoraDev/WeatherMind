@@ -311,6 +311,7 @@ OpenWeather 和 WeatherAPI 共用 `fetchProviderJson`，每个请求最多等待
 ### `ai-agent/agent/prompt.ts` — 主 Agent 提示词（上下文 + 委托策略）
 - `buildMainAgentSystemPrompt(locale, today)` — 系统提示词按语言输出：身份（WeatherMind 天气主 Agent）、今日参考日期（JST）、平台背景（3 源数据 + 近 7 天历史快照 + 多源确定性集成）、意图分流（一般对话 / 没问权威预报的今天天气默认走 query_sources 给 3 源 / 历史天气走 query_weather_history / 问今日预报走 query_forecast→无数据则 generate_forecast / 超出覆盖如实说明）、铁律（数值必须来自工具、语言跟随用户、**预报去重复：拿到权威预报时 a2ui 图标卡片自动展示关键指标，正文只写简洁叙述、不输出指标表格**）。工具定义由请求的 tools 字段提供，提示词只给策略流程、不复述工具描述（省 token）
 - `buildMainAgentMessages(history, locale, today)` — 库内历史 → wire ChatMessage（前置 system；工具过程不落库，历史只含 user/assistant）
+- 主 Agent 回复正文、标题、表头和天气描述使用本轮提问的语言，用户明确指定时按指定语言。语言无法判断时，先参考最近一次能判定的用户提问，再使用界面语言。城市名称、工具结果和以前的助手回复都视为上下文。
 
 ### `ai-agent/agent/tools.ts` — 主 Agent 工具注册表
 - `buildMainAgentTools({session, service, email, model, locale, signal})` — 五个工具（参数 zod 校验与发往 API 的 JSON-schema 同形；`signal` 透传给委托的子 Agent——主 Agent 断线时子 Agent 不再继续烧 token）：
